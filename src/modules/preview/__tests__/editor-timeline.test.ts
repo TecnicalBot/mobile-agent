@@ -218,9 +218,11 @@ describe("buildEditorTimelineFiles", () => {
       ],
     });
 
-    // Text becomes a native Alight text layer with the box's wrap width.
+    // Text becomes a native Alight text layer. Alight's `size` is a third of
+    // the scene-pixel font size; unsupported families map to shipped fonts and
+    // weights snap to versions the app actually has (Archivo Black is 400).
     expect(alightXml).toContain(
-      '<text id="4" label="Title" startTime="0" endTime="4000" fillType="color" size="72" font="googlefonts?name=Archivo%20Black&amp;weight=700" wrapWidth="1120" align="center">',
+      '<text id="1" label="Title" startTime="0" endTime="4000" fillType="color" size="24.000000" font="googlefonts?name=Archivo Black&amp;weight=400" wrapWidth="1120" align="center">',
     );
     expect(alightXml).toContain('<fillColor value="#FFFFFFFF"/>');
     expect(alightXml).toContain("<content>Black holes</content>");
@@ -230,7 +232,7 @@ describe("buildEditorTimelineFiles", () => {
 
     // Image keeps its own media and animates opacity on normalized time.
     expect(alightXml).toContain(
-      '<shape id="5" label="Photo" startTime="4000" endTime="9000" fillType="media" fillImage="content://media/photo" mediaFillMode="fit" s=".rect">',
+      '<shape id="2" label="Photo" startTime="4000" endTime="9000" fillType="media" fillImage="content://media/photo" mediaFillMode="fit" s=".rect">',
     );
     expect(alightXml).toContain("<opacity>");
     expect(alightXml).toContain('<kf t="0.000000" v="0.000000"/>');
@@ -242,22 +244,126 @@ describe("buildEditorTimelineFiles", () => {
       '<property name="size" type="vec2" value="480.000000,270.000000"/>',
     );
 
-    // Shapes are native color layers with a corner radius.
+    // Shapes are native color layers; a radius switches to the roundrect
+    // live shape, which is the one that actually declares `cornerRadius`.
     expect(alightXml).toContain(
-      '<shape id="6" label="Bar" startTime="0" endTime="15000" fillType="color" s=".rect">',
+      '<shape id="3" label="Bar" startTime="0" endTime="15000" fillType="color" s=".roundrect">',
     );
     expect(alightXml).toContain('<fillColor value="#FF101820"/>');
     expect(alightXml).toContain(
       '<property name="cornerRadius" type="float" value="24.000000"/>',
     );
 
-    // z-order: flattened video (0), image (1), text (2), shape (3).
+    // Declared layers replace the flattened shots, even without clips.
+    expect(alightXml).not.toContain('fillVideo="clips/01-intro.mp4"');
+    expect(alightXml).not.toContain('label="intro"');
+
+    // z-order: image (1), text (2), shape (3).
     const imageAt = alightXml.indexOf('label="Photo"');
     const textAt = alightXml.indexOf('label="Title"');
     const shapeAt = alightXml.indexOf('label="Bar"');
     expect(imageAt).toBeGreaterThan(-1);
     expect(imageAt).toBeLessThan(textAt);
     expect(textAt).toBeLessThan(shapeAt);
+  });
+
+  it("maps unsupported fonts and converts canvas text sizes for Alight", () => {
+    const base = {
+      start: 0,
+      end: 2,
+      x: 40,
+      y: 40,
+      w: 800,
+      h: 120,
+      rotation: 0,
+      opacity: 1,
+      type: "text" as const,
+    };
+    const { alightXml } = buildEditorTimelineFiles({
+      ...input,
+      alightLayers: [
+        {
+          ...base,
+          id: "arial",
+          label: "Arial",
+          z: 1,
+          text: "Arial",
+          fontSize: 60,
+          fontFamily: "Arial",
+          fontWeight: 600,
+        },
+        {
+          ...base,
+          id: "inter",
+          label: "Inter",
+          z: 2,
+          text: "Inter",
+          fontSize: 18,
+          fontFamily: "Inter",
+          fontWeight: 400,
+        },
+        {
+          ...base,
+          id: "descriptor",
+          label: "Descriptor",
+          z: 3,
+          text: "Descriptor",
+          fontSize: 30,
+          fontFamily: "googlefonts?name=Inter&weight=600",
+        },
+      ],
+    });
+
+    // Arial is not shipped: Arimo is its metric-compatible substitute, and its
+    // only bold weight is 700. Inter maps to Roboto.
+    expect(alightXml).toContain(
+      'size="20.000000" font="googlefonts?name=Arimo&amp;weight=700"',
+    );
+    expect(alightXml).toContain(
+      'size="6.000000" font="googlefonts?name=Roboto&amp;weight=400"',
+    );
+    // A preformatted google-fonts descriptor is normalized the same way.
+    expect(alightXml).toContain(
+      'size="10.000000" font="googlefonts?name=Roboto&amp;weight=700"',
+    );
+    expect(alightXml).not.toContain('fillVideo="clips/');
+  });
+
+  it("never re-adds flattened shots under declared layers", () => {
+    const { alightXml } = buildEditorTimelineFiles({
+      ...input,
+      alightLayers: [
+        {
+          id: "bar",
+          type: "shape",
+          label: "Bar",
+          start: 0,
+          end: 5,
+          x: 0,
+          y: 620,
+          w: 1280,
+          h: 100,
+          rotation: 0,
+          opacity: 1,
+          z: 1,
+          fill: "#101820",
+        },
+      ],
+      alightClips: [
+        {
+          id: "base",
+          label: "Base",
+          start: 0,
+          end: 5,
+          from: 0,
+          fileId: "gone",
+        },
+      ],
+      alightMedia: [],
+    });
+
+    expect(alightXml).not.toContain('fillVideo="clips/01-intro.mp4"');
+    expect(alightXml).toContain('label="Bar"');
   });
 
   it("uses declared video windows as trimmed editable clips", () => {

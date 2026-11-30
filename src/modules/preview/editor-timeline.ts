@@ -181,13 +181,168 @@ function alightColor(value: string | undefined, fallback = "#FFFFFFFF") {
     : `#${match[1].toUpperCase()}`;
 }
 
-/** A bare family name becomes an Alight Google-Fonts descriptor. */
+/**
+ * Fonts Alight Motion actually ships, with the weights each family provides
+ * (from the app's own `res/raw/fontdb.json`). A family or weight outside this
+ * set is reported by the app as "Missing Fonts" and replaced with a fallback,
+ * so unsupported names are mapped onto a shipped family and the requested
+ * weight is snapped to one that exists.
+ */
+const ALIGHT_FONT_WEIGHTS: Record<string, readonly number[]> = {
+  "Abril Fatface": [400],
+  Anton: [400],
+  Archivo: [400, 500, 600, 700],
+  "Archivo Black": [400],
+  Arimo: [400, 700],
+  Barlow: [100, 200, 300, 400, 500, 600, 700, 800, 900],
+  Cabin: [400, 500, 600, 700],
+  "Cormorant Garamond": [300, 400, 500, 600, 700],
+  "Crimson Text": [400, 600, 700],
+  "EB Garamond": [400, 500, 600, 700, 800],
+  "Fira Sans": [100, 200, 300, 400, 500, 600, 700, 800, 900],
+  "IBM Plex Sans": [100, 200, 300, 400, 500, 600, 700],
+  "Josefin Sans": [100, 300, 400, 600, 700],
+  Karla: [400, 700],
+  Lato: [100, 300, 400, 700, 900],
+  "Libre Baskerville": [400, 700],
+  Lobster: [400],
+  Lora: [400, 700],
+  Merriweather: [300, 400, 700, 900],
+  "Merriweather Sans": [300, 400, 700, 800],
+  Montserrat: [100, 200, 300, 400, 500, 600, 700, 800, 900],
+  Muli: [200, 300, 400, 600, 700, 800, 900],
+  "Nanum Gothic": [400, 700, 800],
+  "Noto Sans": [400, 700],
+  Nunito: [200, 300, 400, 600, 700, 800, 900],
+  "Nunito Sans": [200, 300, 400, 600, 700, 800, 900],
+  "Open Sans": [300, 400, 600, 700, 800],
+  "Open Sans Condensed": [300, 700],
+  Oswald: [200, 300, 400, 500, 600, 700],
+  Pacifico: [400],
+  "Playfair Display": [400, 700, 900],
+  Poppins: [100, 200, 300, 400, 500, 600, 700, 800, 900],
+  "PT Sans": [400, 700],
+  "PT Sans Narrow": [400, 700],
+  "PT Serif": [400, 700],
+  Raleway: [100, 200, 300, 400, 500, 600, 700, 800, 900],
+  Roboto: [100, 300, 400, 500, 700, 900],
+  "Roboto Condensed": [300, 400, 700],
+  "Roboto Mono": [100, 300, 400, 500, 700],
+  "Roboto Slab": [100, 300, 400, 700],
+  Rubik: [300, 400, 500, 700, 900],
+  "Slabo 27px": [400],
+  "Source Sans Pro": [200, 300, 400, 600, 700, 900],
+  "Titillium Web": [200, 300, 400, 600, 700, 900],
+  Ubuntu: [300, 400, 500, 700],
+  "Work Sans": [100, 200, 300, 400, 500, 600, 700, 800, 900],
+};
+
+/** Common CSS families Alight does not ship, mapped onto one that it does. */
+const ALIGHT_FONT_SUBSTITUTES: Record<string, string> = {
+  arial: "Arimo",
+  "arial black": "Archivo Black",
+  helvetica: "Arimo",
+  "helvetica neue": "Arimo",
+  impact: "Oswald",
+  "liberation sans": "Arimo",
+  sans: "Arimo",
+  "sans-serif": "Arimo",
+  "segoe ui": "Open Sans",
+  "system-ui": "Arimo",
+  "-apple-system": "Arimo",
+  "sf pro": "Roboto",
+  "sf pro display": "Roboto",
+  "sf pro text": "Roboto",
+  tahoma: "Open Sans",
+  "trebuchet ms": "Lato",
+  verdana: "Open Sans",
+  georgia: "Lora",
+  "liberation serif": "Lora",
+  serif: "Lora",
+  "times new roman": "Lora",
+  times: "Lora",
+  courier: "Roboto Mono",
+  "courier new": "Roboto Mono",
+  monospace: "Roboto Mono",
+  inter: "Roboto",
+  "dm sans": "Work Sans",
+  figtree: "Work Sans",
+  manrope: "Work Sans",
+  "plus jakarta sans": "Work Sans",
+  "space grotesk": "Work Sans",
+  mulish: "Muli",
+  outfit: "Poppins",
+  sora: "Poppins",
+  "bebas neue": "Oswald",
+  fraunces: "Playfair Display",
+  "source sans 3": "Source Sans Pro",
+};
+
+const ALIGHT_FONT_FAMILIES = new Map(
+  Object.keys(ALIGHT_FONT_WEIGHTS).map((family) => [
+    family.toLowerCase(),
+    family,
+  ]),
+);
+
+/** Resolve a CSS family to one Alight ships, defaulting to Roboto. */
+function alightFontFamily(family: string) {
+  const key = family.trim().replace(/\s+/g, " ").toLowerCase();
+  return (
+    ALIGHT_FONT_FAMILIES.get(key) ??
+    ALIGHT_FONT_SUBSTITUTES[key] ??
+    "Roboto"
+  );
+}
+
+/** Snap to the closest weight the resolved family actually provides. */
+function alightFontWeight(family: string, weight: number | undefined) {
+  const target = Number.isFinite(weight) ? (weight as number) : 400;
+  const weights = ALIGHT_FONT_WEIGHTS[family] ?? [400, 700];
+  // Ties go to the heavier weight, so 600 renders as bold rather than medium.
+  return weights.reduce((best, candidate) =>
+    Math.abs(candidate - target) <= Math.abs(best - target) ? candidate : best,
+  );
+}
+
+/**
+ * A bare family name becomes an Alight font descriptor. Alight parses the
+ * query string itself (`name` / `weight` / `italic`) and does not decode
+ * percent escapes, so the family is emitted verbatim and only XML-escaped.
+ */
 function alightFont(family: string | undefined, weight: number | undefined) {
-  const name = (family ?? "").trim();
-  if (!name) return null;
-  if (/[?&]/.test(name)) return name;
-  const value = Number.isFinite(weight) ? Math.round(weight ?? 400) : 400;
-  return `googlefonts?name=${encodeURIComponent(name)}&weight=${value}`;
+  const raw = (family ?? "").trim();
+  if (!raw) return null;
+
+  // Already an Alight descriptor: keep imported/system fonts, but normalize a
+  // google-fonts descriptor so an unsupported name or weight cannot slip
+  // through and show up in the app's "Missing Fonts" list.
+  let requested = raw;
+  let requestedWeight = weight;
+  const query = raw.indexOf("?");
+  if (query >= 0) {
+    const scheme = raw.slice(0, query);
+    if (scheme !== "googlefonts") return raw;
+    const params = new Map(
+      raw
+        .slice(query + 1)
+        .split("&")
+        .map((pair) => {
+          const eq = pair.indexOf("=");
+          return eq < 0
+            ? [pair.trim(), ""]
+            : [pair.slice(0, eq).trim(), pair.slice(eq + 1).trim()];
+        }),
+    );
+    const name = params.get("name") ?? "";
+    if (!name) return null;
+    requested = name;
+    const parsed = Number(params.get("weight"));
+    if (Number.isFinite(parsed)) requestedWeight = parsed;
+  }
+
+  const resolved = alightFontFamily(requested);
+  return `googlefonts?name=${resolved}&weight=${alightFontWeight(resolved, requestedWeight)}`;
 }
 
 /**
@@ -372,7 +527,11 @@ function alightXml(input: EditorTimelineInput) {
 
   // Original clips replace the flattened shot renders only when every declared
   // window resolved to a gallery copy; a partial set would silently drop
-  // footage, so fall back to the complete shot list instead.
+  // footage, so fall back to the complete shot list instead. When the scene
+  // declares native layers, those define the composition, so unresolved clips
+  // must not re-introduce the flattened montage underneath them.
+  const declaredLayers = alightLayers ?? [];
+  const hasDeclaredLayers = declaredLayers.length > 0;
   const declaredClips = (alightClips ?? []).filter(
     (clip) => clip.fileId && mediaByFileId.has(clip.fileId),
   );
@@ -425,8 +584,10 @@ function alightXml(input: EditorTimelineInput) {
         ].join("\n"),
       });
     }
-  } else {
-    // Flattened fallback: one full-frame video layer per shot/gap.
+  } else if (!hasDeclaredLayers) {
+    // Flattened fallback: one full-frame video layer per shot/gap. Skipped
+    // when native layers are declared, because the shot MP4s already contain
+    // those layers burned in.
     for (const clip of clips) {
       const start = Math.min(
         totalTime,
@@ -468,7 +629,7 @@ function alightXml(input: EditorTimelineInput) {
     }
   }
 
-  for (const layer of alightLayers ?? []) {
+  for (const layer of declaredLayers) {
     const start = Math.min(
       totalTime,
       Math.max(0, Math.round(layer.start * 1000)),
@@ -482,13 +643,17 @@ function alightXml(input: EditorTimelineInput) {
 
     if (layer.type === "text") {
       const font = alightFont(layer.fontFamily, layer.fontWeight);
+      // Alight rasterizes text at `size * 3` scene units (TextElementKt uses
+      // `fontSize * 3.0f` for the paint and then draws the bitmap 1:1), so a
+      // canvas font size in scene pixels is a third of the XML `size`.
+      const size = (layer.fontSize ?? 48) / 3;
       const attributes = [
         `id="${id++}"`,
         `label="${xml(layer.label)}"`,
         `startTime="${start}"`,
         `endTime="${end}"`,
         'fillType="color"',
-        `size="${Math.round(layer.fontSize ?? 48)}"`,
+        `size="${coord(size)}"`,
         ...(font ? [`font="${xml(font)}"`] : []),
         `wrapWidth="${Math.round(layer.w)}"`,
         `align="${layer.align ?? "center"}"`,
@@ -524,17 +689,18 @@ function alightXml(input: EditorTimelineInput) {
       continue;
     }
 
+    const rounded = Boolean(layer.radius && layer.radius > 0);
     elements.push({
       z,
       order: order++,
       xml: [
-        `  <shape id="${id++}" label="${xml(layer.label)}" startTime="${start}" endTime="${end}" fillType="color" s=".rect">`,
+        `  <shape id="${id++}" label="${xml(layer.label)}" startTime="${start}" endTime="${end}" fillType="color" s=".${rounded ? "roundrect" : "rect"}">`,
         alightTransform(layer, "    "),
         `    <fillColor value="${alightColor(layer.fill)}"/>`,
         alightSizeProperty(layer, "    "),
-        ...(layer.radius && layer.radius > 0
+        ...(rounded
           ? [
-              `    <property name="cornerRadius" type="float" value="${coord(layer.radius)}"/>`,
+              `    <property name="cornerRadius" type="float" value="${coord(layer.radius!)}"/>`,
             ]
           : []),
         "  </shape>",

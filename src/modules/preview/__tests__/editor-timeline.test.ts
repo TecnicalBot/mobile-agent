@@ -433,6 +433,184 @@ describe("buildEditorTimelineFiles", () => {
     expect(alightXml).not.toContain('label="Base"');
   });
 
+  it("emits native easing on keyframes", () => {
+    const { alightXml } = buildEditorTimelineFiles({
+      ...input,
+      alightLayers: [
+        {
+          id: "slide",
+          type: "shape",
+          label: "Slide",
+          start: 0,
+          end: 4,
+          x: 0,
+          y: 0,
+          w: 200,
+          h: 100,
+          rotation: 0,
+          opacity: 1,
+          z: 1,
+          fill: "#FFFFFF",
+          keys: [
+            { t: 0, x: 0, easing: "ease-in-out" },
+            { t: 0.5, x: 400, easing: "cubicBezier 0.1 0.2 0.3 0.4" },
+            { t: 1, x: 800 },
+          ],
+        },
+      ],
+    });
+
+    expect(alightXml).toContain('e="cubicBezier 0.42 0 0.58 1"');
+    // Raw Alight easing strings pass through unchanged.
+    expect(alightXml).toContain('e="cubicBezier 0.1 0.2 0.3 0.4"');
+    // The final key has no outgoing segment, so it carries no easing.
+    expect(alightXml).toContain('<kf t="1.000000" v="900.000000,50.000000,0.000000"/>');
+  });
+
+  it("writes native effects with static, typed, and keyed parameters", () => {
+    const { alightXml } = buildEditorTimelineFiles({
+      ...input,
+      alightLayers: [
+        {
+          id: "fx",
+          type: "shape",
+          label: "FX",
+          start: 0,
+          end: 4,
+          x: 0,
+          y: 0,
+          w: 400,
+          h: 200,
+          rotation: 0,
+          opacity: 1,
+          z: 1,
+          fill: "#000000",
+          effects: [
+            { effect: "blur", params: { strength: 12 } },
+            {
+              effect: "com.alightcreative.glow",
+              params: { radius: 10, quality: 2, tint: "#FF0000" },
+              types: { quality: "int" },
+              keys: {
+                alpha: [
+                  { t: 0, value: 0, easing: "ease-out" },
+                  { t: 1, value: 1 },
+                ],
+              },
+            },
+            {
+              effect: "com.alightcreative.effects.transform",
+              params: {
+                offset: [1, 2, 3],
+                fill: [1, 2, 3, 4],
+                image: "content://texture/1",
+              },
+              types: { image: "uri" },
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(alightXml).toContain(
+      '<effect id="com.alightcreative.effects.gaussianblur" locallyApplied="false">',
+    );
+    expect(alightXml).toContain(
+      '<property name="strength" type="float" value="12.000000"/>',
+    );
+    expect(alightXml).toContain('<property name="quality" type="int" value="2"/>');
+    expect(alightXml).toContain(
+      '<property name="tint" type="color" value="#FFFF0000"/>',
+    );
+    expect(alightXml).toContain('<property name="alpha" type="float">');
+    expect(alightXml).toContain(
+      '<kf t="0.000000" v="0.000000" e="cubicBezier 0 0 0.58 1"/>',
+    );
+    expect(alightXml).toContain('<kf t="1.000000" v="1.000000"/>');
+    expect(alightXml).toContain(
+      '<property name="offset" type="vec3" value="1.000000,2.000000,3.000000"/>',
+    );
+    expect(alightXml).toContain(
+      '<property name="fill" type="vec4" value="1.000000,2.000000,3.000000,4.000000"/>',
+    );
+    expect(alightXml).toContain(
+      '<property name="image" type="uri" value="content://texture/1"/>',
+    );
+  });
+
+  it("writes native transform animators for location, scale, and rotation", () => {
+    const { alightXml } = buildEditorTimelineFiles({
+      ...input,
+      alightLayers: [
+        {
+          id: "float",
+          type: "shape",
+          label: "Float",
+          start: 0,
+          end: 4,
+          x: 0,
+          y: 0,
+          w: 200,
+          h: 100,
+          rotation: 0,
+          opacity: 1,
+          z: 1,
+          fill: "#FFFFFF",
+          animators: [
+            { target: "location", frequency: 1.5, magnitudeX: 10, magnitudeY: 5 },
+            { target: "rotation", frequency: 0.5, magnitude: 8 },
+          ],
+        },
+      ],
+    });
+
+    expect(alightXml).toContain(
+      '<animator type="v2d.sine" frequencyX="1.500000" frequencyY="1.500000" magnitudeX="10.000000" magnitudeY="5.000000"/>',
+    );
+    expect(alightXml).toContain(
+      '<animator type="float.sine" frequency="0.500000" magnitude="8.000000"/>',
+    );
+    // Animators require a keyed property, so a single keyframe is emitted.
+    expect(alightXml).toContain('<location>');
+  });
+
+  it("writes blending modes and gradient fills", () => {
+    const { alightXml } = buildEditorTimelineFiles({
+      ...input,
+      alightLayers: [
+        {
+          id: "grad",
+          type: "shape",
+          label: "Grad",
+          start: 0,
+          end: 4,
+          x: 0,
+          y: 0,
+          w: 400,
+          h: 200,
+          rotation: 0,
+          opacity: 1,
+          z: 1,
+          fill: "#17467A",
+          blend: "multiply",
+          gradient: {
+            type: "linear",
+            startColor: "#17467A",
+            endColor: "#00FFB5",
+            start: [0, 0],
+            end: [1, 1],
+          },
+        },
+      ],
+    });
+
+    expect(alightXml).toContain('fillType="gradient"');
+    expect(alightXml).toContain('blending="multiply"');
+    expect(alightXml).toContain(
+      '<gradient type="linear" startColor="#FF17467A" endColor="#FF00FFB5" start="0.000000,0.000000" end="1.000000,1.000000"/>',
+    );
+  });
+
   it("writes a CMX3600 EDL with record timecodes", () => {
     const { edl } = buildEditorTimelineFiles(input);
 

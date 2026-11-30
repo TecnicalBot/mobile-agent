@@ -285,7 +285,38 @@ layers: [
 - Optional `keys` animate the layer inside its own window:
   `[{ t: 0, opacity: 0 }, { t: 0.25, opacity: 1 }, …]`. `t` is normalized
   0–1 (0 = layer start, 1 = layer end). Animatable fields: `x`, `y`, `w`, `h`,
-  `rotation`, `opacity`. Keep keys sorted and inside 0–1.
+  `rotation`, `opacity`, `scale`. Keep keys sorted and inside 0–1. Add an
+  optional `easing` to a key to control the segment that starts there: `linear`,
+  `ease`, `ease-in`, `ease-out`, `ease-in-out`, or a raw Alight string such as
+  `cubicBezier 0.42 0 0.58 1`. Alight also accepts `elastic`, `bounce`,
+  `cyclic`, `random`, `step`, `elasticStep`, and `reverse` families.
+- `scale` is a uniform multiplier on top of the box size (default `1`).
+- `blend` sets an Alight blending mode: `multiply`, `screen`, `overlay`,
+  `soft-light`, `hard-light`, `color-dodge`, `color-burn`, `difference`,
+  `exclusion`, `hue`, `saturation`, `color`, `luminance`, and the other ids the
+  app exposes. Normal layers omit the attribute.
+- `gradient` replaces the solid `fill`/`color` for text and shape layers:
+  `{ type: "linear", startColor: "#FF17467A", endColor: "#FF00FFB5", start: [0, 0], end: [1, 1] }`.
+  `type` is `linear`, `radial`, or `sweep`; positions are normalized
+  to the layer box. Use 8-digit `#AARRGGBB` colors for alpha.
+- `effects` attaches native Alight visual effects in order, for example
+  `{ effect: "blur", params: { strength: 12 } }`. Friendly aliases (`blur`,
+  `glow`, `shadow`, `brightness`, `saturation`, `vignette`, `chromakey`,
+  `pixelate`, `shake`, …) map to the app's bundled ids; a full
+  `com.alightcreative.*` id also passes through. `params` use Alight's own
+  parameter names (`strength`, `radius`, `brightness`, `contrast`,
+  `saturation`, `tint`, …). `types` forces a parameter type (`int`, `bool`,
+  `color`, `vec2`, `vec3`, `vec4`, `uri`, `string`) when inference is wrong.
+  Animate a parameter with
+  `keys: { alpha: [{ t: 0, value: 0 }, { t: 1, value: 1 }] }`; effect keys use
+  the same normalized `t` and optional `easing`. Set `local: true` for
+  locally-applied effects that follow the layer's transform.
+- `animators` adds native procedural motion on top of the keyframes:
+  `{ target: "location", frequency: 1.5, magnitudeX: 10, magnitudeY: 5 }` or
+  `{ target: "rotation", frequency: 0.5, magnitude: 8 }`. Targets are
+  `location`, `scale`, `rotation`, and `opacity`; the exporter picks `v2d.sine`
+  for location/scale and `float.sine` for rotation/opacity. `frequency` is
+  oscillations per second.
 - `rotation` is degrees, `opacity` is 0–1, `z` sets stacking (higher is in
   front; video clips default to the back).
 - Text `fontFamily` becomes an Alight font descriptor. Alight only ships a

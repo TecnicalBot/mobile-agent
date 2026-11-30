@@ -884,4 +884,64 @@ describe("VIDEO_EXPORT_SCRIPT declared layers", () => {
       },
     ]);
   });
+
+  it("passes through native motion, effects, blending, and gradients", () => {
+    const { messages, probe } = installStubs({
+      layers: [
+        {
+          type: "shape",
+          id: "grad",
+          start: 0,
+          end: 2,
+          x: 0,
+          y: 0,
+          w: 100,
+          h: 100,
+          scale: 1.25,
+          blend: "multiply",
+          gradient: {
+            startColor: "#112233",
+            endColor: "#445566",
+            start: [0, 0],
+            end: [1, 1],
+          },
+          keys: [{ t: 0, easing: "ease-out" }, { t: 1, scale: 2 }],
+          effects: [
+            {
+              effect: "blur",
+              params: { strength: 4 },
+              keys: { alpha: [{ t: 0, value: 0 }, { t: 1, value: 1 }] },
+            },
+            { notAnEffect: true },
+          ],
+          animators: [{ target: "location", frequency: 1, magnitude: 8 }],
+        },
+      ],
+    });
+
+    probe();
+    const plan = messages.find((m) => m.type === "mobileAgentVideoPlan")!;
+    const layer = (plan.layers as Record<string, unknown>[])[0];
+
+    expect(layer).toMatchObject({
+      scale: 1.25,
+      blend: "multiply",
+      gradient: {
+        startColor: "#112233",
+        endColor: "#445566",
+        start: [0, 0],
+        end: [1, 1],
+      },
+      keys: [{ t: 0, easing: "ease-out" }, { t: 1, scale: 2 }],
+      effects: [
+        {
+          effect: "blur",
+          params: { strength: 4 },
+          keys: { alpha: [{ t: 0, value: 0 }, { t: 1, value: 1 }] },
+        },
+        { notAnEffect: true },
+      ],
+      animators: [{ target: "location", frequency: 1, magnitude: 8 }],
+    });
+  });
 });

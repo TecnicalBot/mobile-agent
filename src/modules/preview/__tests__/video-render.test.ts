@@ -375,6 +375,133 @@ describe("normalizeVideoPlan", () => {
     });
   });
 
+  it("normalizes effects, animators, gradients, blending, and easing", () => {
+    const plan = normalizeVideoPlan({
+      duration: 10,
+      fps: 30,
+      width: 1280,
+      height: 720,
+      sharedHash: "h",
+      shots: [{ id: "only", start: 0, end: 10, hash: "h1" }],
+      layers: [
+        {
+          type: "shape",
+          start: 0,
+          end: 4,
+          x: 0,
+          y: 0,
+          w: 100,
+          h: 100,
+          scale: 1.5,
+          blend: "Multiply",
+          gradient: {
+            type: "radial",
+            startColor: "#112233",
+            endColor: "#44556688",
+            start: [0, 0],
+            end: [1, 1],
+          },
+          keys: [
+            { t: 0, x: 0, scale: 2, easing: "ease-out" },
+            { t: 1, x: 40 },
+          ],
+          effects: [
+            {
+              effect: "blur",
+              local: true,
+              types: { quality: "int", bad: "nope" },
+              params: {
+                strength: 8,
+                quality: 2,
+                tint: "#ff0000",
+                enabled: true,
+                offset: [4, 5],
+                bad: { nested: true },
+              },
+              keys: {
+                alpha: [
+                  { t: 0.75, value: 1, easing: "linear" },
+                  { t: 0.25, value: 0 },
+                ],
+              },
+            },
+            // Dropped: no effect id.
+            { params: { strength: 1 } },
+          ],
+          animators: [
+            { target: "location", frequency: 2, magnitude: 6 },
+            { target: "bogus", frequency: 1 },
+          ],
+        },
+        // Dropped: image layers cannot take a gradient.
+        {
+          type: "image",
+          start: 0,
+          end: 1,
+          x: 0,
+          y: 0,
+          w: 10,
+          h: 10,
+          fileId: "img",
+          gradient: { startColor: "#000000", endColor: "#FFFFFF" },
+        },
+        // Dropped: gradient colors must be valid hex.
+        {
+          type: "shape",
+          start: 0,
+          end: 1,
+          x: 0,
+          y: 0,
+          w: 10,
+          h: 10,
+          gradient: { startColor: "red", endColor: "#FFFFFF" },
+        },
+      ],
+    });
+
+    const layer = plan!.layers![0];
+    expect(layer.scale).toBe(1.5);
+    expect(layer.blend).toBe("multiply");
+    expect(layer.gradient).toEqual({
+      type: "radial",
+      startColor: "#112233",
+      endColor: "#44556688",
+      start: [0, 0],
+      end: [1, 1],
+    });
+    expect(layer.keys).toEqual([
+      { t: 0, x: 0, scale: 2, easing: "ease-out" },
+      { t: 1, x: 40 },
+    ]);
+
+    expect(layer.effects).toHaveLength(1);
+    const effect = layer.effects![0];
+    expect(effect.effect).toBe("blur");
+    expect(effect.local).toBe(true);
+    expect(effect.types).toEqual({ quality: "int" });
+    expect(effect.params).toEqual({
+      strength: 8,
+      quality: 2,
+      tint: "#ff0000",
+      enabled: true,
+      offset: [4, 5],
+    });
+    expect(effect.keys).toEqual({
+      alpha: [
+        { t: 0.25, value: 0 },
+        { t: 0.75, value: 1, easing: "linear" },
+      ],
+    });
+
+    expect(layer.animators).toEqual([
+      { target: "location", frequency: 2, magnitude: 6 },
+    ]);
+    // An image layer keeps its media but not the gradient.
+    expect(plan!.layers![1].gradient).toBeUndefined();
+    // An invalid gradient is dropped entirely.
+    expect(plan!.layers![2].gradient).toBeUndefined();
+  });
+
   it("omits layer arrays when the scene declares none", () => {
     const plan = normalizeVideoPlan({
       duration: 10,

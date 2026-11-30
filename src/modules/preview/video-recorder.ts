@@ -436,15 +436,30 @@ export const VIDEO_EXPORT_SCRIPT = `(function () {
       if (typeof key.t !== 'number' || !isFinite(key.t)) continue;
       var t = key.t;
       var next = { t: t };
-      var fields = ['x', 'y', 'w', 'h', 'rotation', 'opacity'];
+      var fields = ['x', 'y', 'w', 'h', 'rotation', 'opacity', 'scale'];
       for (var f = 0; f < fields.length; f += 1) {
         var value = key[fields[f]];
         if (typeof value === 'number' && isFinite(value)) next[fields[f]] = value;
       }
+      if (typeof key.easing === 'string' && key.easing) next.easing = key.easing.slice(0, 160);
       keys.push(next);
     }
     keys.sort(function (a, b) { return a.t - b.t; });
     return keys.length ? keys : null;
+  }
+
+  // Effects, animators, gradients, and blend ids are declarative data. Copy
+  // each one independently so one bad field cannot drop the others, and drop
+  // anything that cannot be serialized to native.
+  function copyPlain(value) {
+    if (value === null || value === undefined) return null;
+    if (typeof value !== 'object') return typeof value === 'function' ? null : value;
+    try {
+      var text = JSON.stringify(value);
+      return text && text.length <= 100000 ? JSON.parse(text) : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   function contractLayers(contract) {
@@ -495,6 +510,11 @@ export const VIDEO_EXPORT_SCRIPT = `(function () {
       }
       var keys = sanitizeKeys(layer.keys);
       if (keys) entry.keys = keys;
+      var extras = ['scale', 'blend', 'gradient', 'effects', 'animators'];
+      for (var x = 0; x < extras.length; x += 1) {
+        var copy = copyPlain(layer[extras[x]]);
+        if (copy !== null) entry[extras[x]] = copy;
+      }
       out.push(entry);
     }
     return out;

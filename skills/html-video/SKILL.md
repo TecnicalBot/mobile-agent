@@ -288,14 +288,19 @@ layers: [
   `rotation`, `opacity`. Keep keys sorted and inside 0–1.
 - `rotation` is degrees, `opacity` is 0–1, `z` sets stacking (higher is in
   front; video clips default to the back).
-- Text `fontFamily` becomes a Google-Fonts descriptor, so use a real family
-  name. `align` is `left`, `center`, or `right`.
+- Text `fontFamily` becomes an Alight font descriptor. Alight only ships a
+  fixed family set, so the exporter maps common web families onto shipped ones
+  (Arial/Helvetica → Arimo, Inter → Roboto, serif → Lora) and snaps the weight
+  to one that family has. Prefer shipped families (Roboto, Montserrat, Lato,
+  Poppins, Playfair Display, Barlow, Work Sans, Oswald, Arimo) for exact
+  fidelity. `align` is `left`, `center`, or `right`.
 - Declared video clips can keep their original media too:
   `{ el: "#presenter", start: 0, end: 5, from: 0, x: 0, y: 0, w: 1280, h: 720 }`
   with `<video src="workspace://<id>">`. The exporter stamps the element with
   its workspace id automatically. When every declared clip resolves, the
   Alight project gets one trimmed video layer per window; otherwise it falls
-  back to one flattened layer per shot.
+  back to one flattened layer per shot — but never when the scene also
+  declares `layers`, because those shot MP4s already contain them.
 
 Use the same `layers` array as the source of truth inside `render` (loop over it
 and draw each item at `t`), so the MP4 and the editor project cannot drift. The

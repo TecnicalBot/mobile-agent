@@ -1,6 +1,9 @@
 import type { EditorClipRenderResult } from "@/modules/preview/render-segments";
 import type {
   VideoClipLayerPlan,
+  VideoLayerEffectType,
+  VideoLayerEffectValue,
+  VideoLayerGradient,
   VideoLayerPlan,
 } from "@/modules/preview/video-render";
 
@@ -170,6 +173,9 @@ type AlightKey = {
   h: number;
   rotation: number;
   opacity: number;
+  scale: number;
+  /** Easing from this key to the next, in Alight's serialized form. */
+  easing?: string;
 };
 
 /** Alight wants `#AARRGGBB`; accept `#RRGGBB` and default to opaque white. */
@@ -345,6 +351,46 @@ function alightFont(family: string | undefined, weight: number | undefined) {
   return `googlefonts?name=${resolved}&weight=${alightFontWeight(resolved, requestedWeight)}`;
 }
 
+/** Friendly easing names mapped to Alight's serialized easing strings. */
+const ALIGHT_EASING_PRESETS: Record<string, string | null> = {
+  linear: null,
+  none: null,
+  ease: "cubicBezier 0.25 0.1 0.25 1",
+  easeinout: "cubicBezier 0.42 0 0.58 1",
+  easein: "cubicBezier 0.42 0 1 1",
+  easeout: "cubicBezier 0 0 0.58 1",
+};
+
+/** Easing families the app's parser accepts as a raw `e` attribute. */
+const ALIGHT_EASING_FAMILIES = new Set([
+  "cubicBezier",
+  "elastic",
+  "bounce",
+  "cyclic",
+  "random",
+  "step",
+  "elasticStep",
+  "reverse",
+  "local",
+]);
+
+/**
+ * Resolve a keyframe easing to Alight's serialized form. Friendly names cover
+ * the common CSS curves; a raw Alight easing string passes through. Unknown
+ * names fall back to linear rather than producing an invalid attribute.
+ */
+function alightEasing(value: string | undefined): string | null {
+  const raw = (value ?? "").trim();
+  if (!raw) return null;
+  const compact = raw.toLowerCase().replace(/[^a-z]/g, "");
+  if (compact in ALIGHT_EASING_PRESETS) {
+    return ALIGHT_EASING_PRESETS[compact];
+  }
+  const head = raw.split(/\s+/)[0];
+  if (!ALIGHT_EASING_FAMILIES.has(head)) return null;
+  return raw.replace(/\s+/g, " ").slice(0, 160);
+}
+
 /**
  * Expands a layer's transform keys, anchoring the animation to the layer
  * window. Missing fields fall back to the layer's static value, and the first
@@ -359,6 +405,7 @@ function alightKeys(layer: VideoLayerPlan): AlightKey[] {
     h: layer.h,
     rotation: layer.rotation,
     opacity: layer.opacity,
+    scale: layer.scale ?? 1,
   };
   const raw = (layer.keys ?? []).map((key) => {
     const next: AlightKey = { ...base, t: key.t };
@@ -368,13 +415,18 @@ function alightKeys(layer: VideoLayerPlan): AlightKey[] {
     if (key.h != null) next.h = key.h;
     if (key.rotation != null) next.rotation = key.rotation;
     if (key.opacity != null) next.opacity = key.opacity;
+    if (key.scale != null) next.scale = key.scale;
+    const easing = alightEasing(key.easing);
+    if (easing) next.easing = easing;
     return next;
   });
   if (raw.length === 0) return [];
   const keys = raw.sort((a, b) => a.t - b.t);
   if (keys[0].t > 0) keys.unshift({ ...base, t: 0 });
   if (keys[keys.length - 1].t < 1) {
-    keys.push({ ...keys[keys.length - 1], t: 1 });
+    const last = { ...keys[keys.length - 1], t: 1 };
+    delete last.easing;
+    keys.push(last);
   }
   const out: AlightKey[] = [];
   for (const key of keys) {
@@ -388,24 +440,61 @@ function alightKeys(layer: VideoLayerPlan): AlightKey[] {
   return out.length > 1 ? out : [];
 }
 
+type AlightKeyValue = { t: number; v: string; e?: string | null };
+
 /** A keyable Alight value: one static attribute, or `<kf>` children. */
 function alightKeyed(
   tag: string,
-  values: { t: number; v: string }[],
+  values: AlightKeyValue[],
   indent: string,
   attributes = "",
+  animators: string[] = [],
 ) {
   const distinct = new Set(values.map((value) => value.v));
-  if (distinct.size <= 1) {
+  const hasEasing = values.some((value) => value.e);
+  if (distinct.size <= 1 && !hasEasing && animators.length === 0) {
     return `${indent}<${tag}${attributes} value="${values[0]?.v ?? ""}"/>`;
   }
   return [
     `${indent}<${tag}${attributes}>`,
-    ...values.map(
-      (value) => `${indent}  <kf t="${coord(value.t)}" v="${value.v}"/>`,
-    ),
+    ...animators.map((animator) => `${indent}  ${animator}`),
+    ...values.map((value) => {
+      const easing = value.e ? ` e="${xml(value.e)}"` : "";
+      return `${indent}  <kf t="${coord(value.t)}" v="${value.v}"${easing}/>`;
+    }),
     `${indent}</${tag}>`,
   ].join("\n");
+}
+
+/**
+ * Native procedural animators for one transform property. `v2d.sine` animates
+ * location/scale; `float.sine` animates rotation/opacity. Only the sine
+ * animator attributes are emitted because those are the ones the bundled app
+ * declares; an explicit `type` passes through for advanced use.
+ */
+function alightAnimatorTags(
+  layer: VideoLayerPlan,
+  target: "location" | "rotation" | "opacity" | "scale",
+) {
+  const tags: string[] = [];
+  for (const animator of layer.animators ?? []) {
+    if (animator.target !== target) continue;
+    const vec = target === "location" || target === "scale";
+    const type = animator.type ?? (vec ? "v2d.sine" : "float.sine");
+    const frequency = animator.frequency ?? 2;
+    if (vec) {
+      const magnitudeX = animator.magnitudeX ?? animator.magnitude ?? 0;
+      const magnitudeY = animator.magnitudeY ?? animator.magnitude ?? 0;
+      tags.push(
+        `<animator type="${xml(type)}" frequencyX="${coord(frequency)}" frequencyY="${coord(frequency)}" magnitudeX="${coord(magnitudeX)}" magnitudeY="${coord(magnitudeY)}"/>`,
+      );
+    } else {
+      tags.push(
+        `<animator type="${xml(type)}" frequency="${coord(frequency)}" magnitude="${coord(animator.magnitude ?? 0)}"/>`,
+      );
+    }
+  }
+  return tags;
 }
 
 function alightTransform(layer: VideoLayerPlan, indent: string) {
@@ -422,8 +511,12 @@ function alightTransform(layer: VideoLayerPlan, indent: string) {
             h: layer.h,
             rotation: layer.rotation,
             opacity: layer.opacity,
+            scale: layer.scale ?? 1,
           },
         ];
+  const scaleAnimators = alightAnimatorTags(layer, "scale");
+  const hasScale =
+    scaleAnimators.length > 0 || values.some((key) => key.scale !== 1);
   return [
     `${indent}<transform>`,
     alightKeyed(
@@ -431,18 +524,48 @@ function alightTransform(layer: VideoLayerPlan, indent: string) {
       values.map((key) => ({
         t: key.t,
         v: `${coord(key.x + key.w / 2)},${coord(key.y + key.h / 2)},0.000000`,
+        e: key.easing,
       })),
       `${indent}  `,
+      "",
+      alightAnimatorTags(layer, "location"),
     ),
+    ...(hasScale
+      ? [
+          alightKeyed(
+            "scale",
+            values.map((key) => ({
+              t: key.t,
+              v: `${coord(key.scale)},${coord(key.scale)}`,
+              e: key.easing,
+            })),
+            `${indent}  `,
+            "",
+            scaleAnimators,
+          ),
+        ]
+      : []),
     alightKeyed(
       "rotation",
-      values.map((key) => ({ t: key.t, v: coord(key.rotation) })),
+      values.map((key) => ({
+        t: key.t,
+        v: coord(key.rotation),
+        e: key.easing,
+      })),
       `${indent}  `,
+      "",
+      alightAnimatorTags(layer, "rotation"),
     ),
     alightKeyed(
       "opacity",
-      values.map((key) => ({ t: key.t, v: coord(key.opacity) })),
+      values.map((key) => ({
+        t: key.t,
+        v: coord(key.opacity),
+        e: key.easing,
+      })),
       `${indent}  `,
+      "",
+      alightAnimatorTags(layer, "opacity"),
     ),
     `${indent}</transform>`,
   ].join("\n");
@@ -463,6 +586,7 @@ function alightSizeProperty(layer: VideoLayerPlan, indent: string) {
             h: layer.h,
             rotation: layer.rotation,
             opacity: layer.opacity,
+            scale: layer.scale ?? 1,
           },
         ];
   return alightKeyed(
@@ -470,10 +594,154 @@ function alightSizeProperty(layer: VideoLayerPlan, indent: string) {
     values.map((key) => ({
       t: key.t,
       v: `${coord(key.w / 2)},${coord(key.h / 2)}`,
+      e: key.easing,
     })),
     indent,
     ' name="size" type="vec2"',
   );
+}
+
+/** Friendly effect names mapped to the ids bundled with Alight Motion. */
+const ALIGHT_EFFECT_ALIASES: Record<string, string> = {
+  blur: "com.alightcreative.effects.gaussianblur",
+  "gaussian-blur": "com.alightcreative.effects.gaussianblur",
+  "motion-blur": "com.alightcreative.effects.motionblur2",
+  glow: "com.alightcreative.glow",
+  "inner-glow": "com.alightcreative.inner-glow",
+  shadow: "com.alightcreative.effects.shadow",
+  "inner-shadow": "com.alightcreative.internal.shadow",
+  outline: "com.alightcreative.effects.outlinebasic",
+  brightness: "com.alightcreative.effects.brightcont",
+  "brightness-contrast": "com.alightcreative.effects.brightcont",
+  saturation: "com.alightcreative.effects.satvib",
+  vibrance: "com.alightcreative.effects.satvib",
+  exposure: "com.alightcreative.effects.exposure",
+  sharpen: "com.alightcreative.effects.sharpen",
+  vignette: "com.alightcreative.effects.vignette",
+  chromakey: "com.alightcreative.effects.chromakey",
+  "chroma-key": "com.alightcreative.effects.chromakey",
+  fillbehind: "com.alightcreative.effects.fillbehind",
+  "fill-behind": "com.alightcreative.effects.fillbehind",
+  pixelate: "com.alightcreative.effects.pixelate",
+  mosaic: "com.alightcreative.effects.mosaic",
+  invert: "com.alightcreative.effects.invert",
+  posterize: "com.alightcreative.effects.posterize",
+  threshold: "com.alightcreative.effects.threshold",
+  hue: "com.alightcreative.effects.hueshift",
+  "hue-shift": "com.alightcreative.effects.hueshift",
+  shake: "com.alightcreative.effects.shake2",
+  oscillate: "com.alightcreative.effects.oscillate3",
+  transform: "com.alightcreative.effects.transform",
+  fade: "com.alightcreative.effects.fade",
+};
+
+function alightEffectId(effect: string) {
+  const raw = effect.trim();
+  const alias = ALIGHT_EFFECT_ALIASES[raw.toLowerCase()];
+  return alias ?? raw.slice(0, 160);
+}
+
+function alightEffectType(
+  name: string,
+  value: VideoLayerEffectValue,
+  explicit: VideoLayerEffectType | undefined,
+): VideoLayerEffectType {
+  if (explicit) return explicit;
+  if (typeof value === "boolean") return "bool";
+  if (typeof value === "number") return "float";
+  if (Array.isArray(value)) {
+    return value.length === 3 ? "vec3" : value.length === 4 ? "vec4" : "vec2";
+  }
+  if (typeof value === "string") {
+    return /^#([0-9a-f]{6}|[0-9a-f]{8})$/i.test(value.trim())
+      ? "color"
+      : "string";
+  }
+  return "float";
+}
+
+function alightEffectValue(type: VideoLayerEffectType, value: VideoLayerEffectValue) {
+  if (type === "bool") return value === true ? "true" : "false";
+  if (type === "int") {
+    const number = Number(value);
+    return Number.isFinite(number) ? String(Math.round(number)) : "0";
+  }
+  if (type === "color") return alightColor(String(value));
+  if (type === "vec2" || type === "vec3" || type === "vec4") {
+    const expected = type === "vec2" ? 2 : type === "vec3" ? 3 : 4;
+    if (Array.isArray(value) && value.length === expected) {
+      return value.map((entry) => coord(entry)).join(",");
+    }
+    return Array.from({ length: expected }, () => "0.000000").join(",");
+  }
+  if (type === "string" || type === "uri") return String(value);
+  const number = Number(value);
+  return coord(Number.isFinite(number) ? number : 0);
+}
+
+/** Native Alight visual effects, serialized with static or keyed params. */
+function alightEffects(layer: VideoLayerPlan, indent: string) {
+  const blocks: string[] = [];
+  for (const effect of layer.effects ?? []) {
+    const id = alightEffectId(effect.effect);
+    if (!id) continue;
+    const lines = [
+      `${indent}<effect id="${xml(id)}" locallyApplied="${effect.local ? "true" : "false"}">`,
+    ];
+    const names = new Set([
+      ...Object.keys(effect.params ?? {}),
+      ...Object.keys(effect.keys ?? {}),
+    ]);
+    for (const name of names) {
+      const keyed = effect.keys?.[name];
+      if (keyed && keyed.length > 0) {
+        const type = alightEffectType(
+          name,
+          keyed[0].value,
+          effect.types?.[name],
+        );
+        lines.push(`${indent}  <property name="${xml(name)}" type="${type}">`);
+        for (const key of keyed) {
+          const easing = alightEasing(key.easing);
+          const e = easing ? ` e="${xml(easing)}"` : "";
+          lines.push(
+            `${indent}    <kf t="${coord(key.t)}" v="${xml(alightEffectValue(type, key.value))}"${e}/>`,
+          );
+        }
+        lines.push(`${indent}  </property>`);
+        continue;
+      }
+      const value = effect.params?.[name];
+      if (value === undefined) continue;
+      const type = alightEffectType(name, value, effect.types?.[name]);
+      if (type === "string") {
+        lines.push(
+          `${indent}  <property name="${xml(name)}" type="string">${xml(String(value))}</property>`,
+        );
+      } else {
+        lines.push(
+          `${indent}  <property name="${xml(name)}" type="${type}" value="${xml(alightEffectValue(type, value))}"/>`,
+        );
+      }
+    }
+    lines.push(`${indent}</effect>`);
+    blocks.push(lines.join("\n"));
+  }
+  return blocks;
+}
+
+/** Gradient child. Alight positions are normalized to the layer bounds. */
+function alightGradient(gradient: VideoLayerGradient, indent: string) {
+  const type = gradient.type ?? "linear";
+  const start = gradient.start ?? [0, 0];
+  const end = gradient.end ?? [1, 1];
+  return `${indent}<gradient type="${type}" startColor="${alightColor(gradient.startColor)}" endColor="${alightColor(gradient.endColor)}" start="${coord(start[0])},${coord(start[1])}" end="${coord(end[0])},${coord(end[1])}"/>`;
+}
+
+/** `blending` is only emitted when the layer is not in normal mode. */
+function alightBlendAttribute(layer: VideoLayerPlan) {
+  if (!layer.blend || layer.blend === "normal") return "";
+  return ` blending="${xml(layer.blend)}"`;
 }
 
 function alightMediaElement(media: {
@@ -652,12 +920,13 @@ function alightXml(input: EditorTimelineInput) {
         `label="${xml(layer.label)}"`,
         `startTime="${start}"`,
         `endTime="${end}"`,
-        'fillType="color"',
+        `fillType="${layer.gradient ? "gradient" : "color"}"`,
         `size="${coord(size)}"`,
         ...(font ? [`font="${xml(font)}"`] : []),
         `wrapWidth="${Math.round(layer.w)}"`,
         `align="${layer.align ?? "center"}"`,
-      ];
+        alightBlendAttribute(layer).trim(),
+      ].filter(Boolean);
       elements.push({
         z,
         order: order++,
@@ -665,6 +934,8 @@ function alightXml(input: EditorTimelineInput) {
           `  <text ${attributes.join(" ")}>`,
           alightTransform(layer, "    "),
           `    <fillColor value="${alightColor(layer.color)}"/>`,
+          ...(layer.gradient ? [alightGradient(layer.gradient, "    ")] : []),
+          ...alightEffects(layer, "    "),
           `    <content>${xml(layer.text ?? "")}</content>`,
           "  </text>",
         ].join("\n"),
@@ -680,9 +951,10 @@ function alightXml(input: EditorTimelineInput) {
         z,
         order: order++,
         xml: [
-          `  <shape id="${id++}" label="${xml(layer.label)}" startTime="${start}" endTime="${end}" fillType="media" fillImage="${xml(media.uri)}" mediaFillMode="${layer.fit === "fit" ? "fit" : "fill"}" s=".rect">`,
+          `  <shape id="${id++}" label="${xml(layer.label)}" startTime="${start}" endTime="${end}" fillType="media" fillImage="${xml(media.uri)}" mediaFillMode="${layer.fit === "fit" ? "fit" : "fill"}" s=".rect"${alightBlendAttribute(layer)}>`,
           alightTransform(layer, "    "),
           alightSizeProperty(layer, "    "),
+          ...alightEffects(layer, "    "),
           "  </shape>",
         ].join("\n"),
       });
@@ -694,15 +966,17 @@ function alightXml(input: EditorTimelineInput) {
       z,
       order: order++,
       xml: [
-        `  <shape id="${id++}" label="${xml(layer.label)}" startTime="${start}" endTime="${end}" fillType="color" s=".${rounded ? "roundrect" : "rect"}">`,
+        `  <shape id="${id++}" label="${xml(layer.label)}" startTime="${start}" endTime="${end}" fillType="${layer.gradient ? "gradient" : "color"}" s=".${rounded ? "roundrect" : "rect"}"${alightBlendAttribute(layer)}>`,
         alightTransform(layer, "    "),
         `    <fillColor value="${alightColor(layer.fill)}"/>`,
+        ...(layer.gradient ? [alightGradient(layer.gradient, "    ")] : []),
         alightSizeProperty(layer, "    "),
         ...(rounded
           ? [
               `    <property name="cornerRadius" type="float" value="${coord(layer.radius!)}"/>`,
             ]
           : []),
+        ...alightEffects(layer, "    "),
         "  </shape>",
       ].join("\n"),
     });

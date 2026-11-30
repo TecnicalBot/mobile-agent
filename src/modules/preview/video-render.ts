@@ -44,9 +44,80 @@ export type VideoRenderResult = {
   perfWarnings?: string[];
 };
 
+/** A native Alight Motion visual effect parameter value. */
+export type VideoLayerEffectValue =
+  | number
+  | string
+  | boolean
+  | readonly [number, number]
+  | readonly [number, number, number]
+  | readonly [number, number, number, number];
+
+/** Alight property types accepted for an effect parameter. */
+export type VideoLayerEffectType =
+  | "float"
+  | "int"
+  | "color"
+  | "vec2"
+  | "vec3"
+  | "vec4"
+  | "bool"
+  | "uri"
+  | "string";
+
+/** One keyed effect-parameter value, normalized to the layer window. */
+export type VideoLayerEffectKey = {
+  t: number;
+  value: VideoLayerEffectValue;
+  /** Easing from this key to the next; default linear. */
+  easing?: string;
+};
+
+/**
+ * A native Alight Motion effect attached to a layer. `effect` accepts the
+ * app's effect id (`com.alightcreative.effects.gaussianblur`) or a friendly
+ * alias (`blur`). `params` use Alight's own parameter ids (`strength`,
+ * `radius`, `brightness`, ...); `types` overrides type inference for integer
+ * or string parameters.
+ */
+export type VideoLayerEffect = {
+  effect: string;
+  params?: Record<string, VideoLayerEffectValue>;
+  keys?: Record<string, VideoLayerEffectKey[]>;
+  types?: Record<string, VideoLayerEffectType>;
+  /** Locally applied effects use the layer's own transform. */
+  local?: boolean;
+};
+
+/** A procedural Alight animator attached to a transform property. */
+export type VideoLayerAnimator = {
+  target: "location" | "rotation" | "opacity" | "scale";
+  /** Alight animator id; inferred from the target when omitted. */
+  type?: string;
+  /** Oscillations per second. */
+  frequency?: number;
+  /** Uniform magnitude (canvas px, degrees, or opacity units). */
+  magnitude?: number;
+  magnitudeX?: number;
+  magnitudeY?: number;
+};
+
+/** A gradient fill for a text or shape layer. */
+export type VideoLayerGradient = {
+  type?: "linear" | "radial" | "sweep";
+  startColor: string;
+  endColor: string;
+  /** Normalized 0–1 positions within the layer box. */
+  start?: readonly [number, number];
+  end?: readonly [number, number];
+};
+
 /**
  * One transform keyframe of a declared editor layer. `t` is normalized to the
  * layer's own window (0 = layer start, 1 = layer end), matching Alight Motion.
+ * `easing` controls the segment from this key to the next; it accepts a
+ * friendly name (`ease`, `ease-in`, `ease-out`, `ease-in-out`, `linear`) or a
+ * raw Alight easing string (`cubicBezier 0.42 0 0.58 1`).
  */
 export type VideoLayerKeyframe = {
   t: number;
@@ -56,6 +127,8 @@ export type VideoLayerKeyframe = {
   h?: number;
   rotation?: number;
   opacity?: number;
+  scale?: number;
+  easing?: string;
 };
 
 /**
@@ -90,6 +163,16 @@ export type VideoLayerPlan = {
   fileId?: string;
   fit?: "fill" | "fit";
   keys?: VideoLayerKeyframe[];
+  /** Uniform scale on top of the box size (default 1). */
+  scale?: number;
+  /** Alight blending mode id: multiply, screen, overlay, soft-light, ... */
+  blend?: string;
+  /** Gradient fill instead of the solid `fill`/`color`. */
+  gradient?: VideoLayerGradient;
+  /** Native Alight visual effects, applied in order. */
+  effects?: VideoLayerEffect[];
+  /** Procedural transform animators. */
+  animators?: VideoLayerAnimator[];
 };
 
 /** A declared `<video>` clip, used as an editable video layer on export. */
@@ -239,6 +322,219 @@ function clampNumber(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
 }
 
+/** Alight blending mode ids from the app's `BlendingMode` enum. */
+const ALIGHT_BLEND_MODES = new Set([
+  "normal",
+  "multiply",
+  "screen",
+  "mask",
+  "clipping-mask",
+  "exclude",
+  "diff",
+  "exclusion",
+  "lighten",
+  "darken",
+  "lighter-color",
+  "darker-color",
+  "color-burn",
+  "linear-burn",
+  "color-dodge",
+  "linear-dodge",
+  "overlay",
+  "soft-light",
+  "hard-light",
+  "soft-overlay",
+  "vivid-light",
+  "linear-light",
+  "pin-light",
+  "hue",
+  "saturation",
+  "color",
+  "luminance",
+  "subtract",
+  "divide",
+]);
+
+const ALIGHT_GRADIENT_TYPES = new Set(["linear", "radial", "sweep"]);
+
+const ALIGHT_EFFECT_PARAM_TYPES = new Set([
+  "float",
+  "int",
+  "color",
+  "vec2",
+  "vec3",
+  "vec4",
+  "bool",
+  "uri",
+  "string",
+]);
+
+/** Validate one effect parameter value; returns null when unusable. */
+function normalizeEffectValue(
+  value: unknown,
+): VideoLayerEffectValue | null {
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : null;
+  }
+  if (typeof value === "boolean") return value;
+  if (typeof value === "string") {
+    const text = value.trim();
+    return text ? text.slice(0, 400) : null;
+  }
+  if (Array.isArray(value) && value.length >= 2 && value.length <= 4) {
+    const numbers: number[] = [];
+    for (const entry of value) {
+      const number = finiteNumber(entry);
+      if (number == null) return null;
+      numbers.push(number);
+    }
+    if (numbers.length === 2) return [numbers[0], numbers[1]] as const;
+    if (numbers.length === 3) {
+      return [numbers[0], numbers[1], numbers[2]] as const;
+    }
+    return [numbers[0], numbers[1], numbers[2], numbers[3]] as const;
+  }
+  return null;
+}
+
+function normalizeLayerEffects(value: unknown): VideoLayerEffect[] {
+  if (!Array.isArray(value)) return [];
+  const effects: VideoLayerEffect[] = [];
+  for (const entry of value.slice(0, 8)) {
+    if (!entry || typeof entry !== "object") continue;
+    const raw = entry as Record<string, unknown>;
+    const effect =
+      typeof raw.effect === "string" ? raw.effect.trim().slice(0, 120) : "";
+    if (!effect) continue;
+    const next: VideoLayerEffect = { effect };
+    if (raw.local === true) next.local = true;
+
+    if (raw.types && typeof raw.types === "object" && !Array.isArray(raw.types)) {
+      const types: Record<string, VideoLayerEffectType> = {};
+      for (const [key, type] of Object.entries(
+        raw.types as Record<string, unknown>,
+      ).slice(0, 24)) {
+        if (!/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(key)) continue;
+        if (typeof type === "string" && ALIGHT_EFFECT_PARAM_TYPES.has(type)) {
+          types[key] = type as VideoLayerEffectType;
+        }
+      }
+      if (Object.keys(types).length > 0) next.types = types;
+    }
+
+    if (
+      raw.params &&
+      typeof raw.params === "object" &&
+      !Array.isArray(raw.params)
+    ) {
+      const params: Record<string, VideoLayerEffectValue> = {};
+      for (const [key, param] of Object.entries(
+        raw.params as Record<string, unknown>,
+      ).slice(0, 24)) {
+        if (!/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(key)) continue;
+        const normalized = normalizeEffectValue(param);
+        if (normalized != null) params[key] = normalized;
+      }
+      if (Object.keys(params).length > 0) next.params = params;
+    }
+
+    if (raw.keys && typeof raw.keys === "object" && !Array.isArray(raw.keys)) {
+      const keys: Record<string, VideoLayerEffectKey[]> = {};
+      for (const [param, list] of Object.entries(
+        raw.keys as Record<string, unknown>,
+      ).slice(0, 24)) {
+        if (!/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(param)) continue;
+        if (!Array.isArray(list)) continue;
+        const normalizedKeys: VideoLayerEffectKey[] = [];
+        for (const keyEntry of list.slice(0, 40)) {
+          if (!keyEntry || typeof keyEntry !== "object") continue;
+          const key = keyEntry as Record<string, unknown>;
+          const t = finiteNumber(key.t);
+          const keyValue = normalizeEffectValue(key.value);
+          if (t == null || keyValue == null) continue;
+          const nextKey: VideoLayerEffectKey = {
+            t: clampNumber(t, 0, 1),
+            value: keyValue,
+          };
+          if (typeof key.easing === "string" && key.easing.trim()) {
+            nextKey.easing = key.easing.trim().slice(0, 160);
+          }
+          normalizedKeys.push(nextKey);
+        }
+        normalizedKeys.sort((a, b) => a.t - b.t);
+        if (normalizedKeys.length > 0) keys[param] = normalizedKeys;
+      }
+      if (Object.keys(keys).length > 0) next.keys = keys;
+    }
+
+    effects.push(next);
+  }
+  return effects;
+}
+
+function normalizeLayerAnimators(value: unknown): VideoLayerAnimator[] {
+  if (!Array.isArray(value)) return [];
+  const targets = new Set(["location", "rotation", "opacity", "scale"]);
+  const animators: VideoLayerAnimator[] = [];
+  for (const entry of value.slice(0, 8)) {
+    if (!entry || typeof entry !== "object") continue;
+    const raw = entry as Record<string, unknown>;
+    if (typeof raw.target !== "string" || !targets.has(raw.target)) continue;
+    const next: VideoLayerAnimator = {
+      target: raw.target as VideoLayerAnimator["target"],
+    };
+    if (typeof raw.type === "string" && raw.type.trim()) {
+      next.type = raw.type.trim().slice(0, 80);
+    }
+    const frequency = finiteNumber(raw.frequency);
+    if (frequency != null) {
+      next.frequency = clampNumber(frequency, 0.01, 100);
+    }
+    const magnitude = finiteNumber(raw.magnitude);
+    if (magnitude != null) next.magnitude = clampNumber(magnitude, 0, 100_000);
+    const magnitudeX = finiteNumber(raw.magnitudeX);
+    if (magnitudeX != null) {
+      next.magnitudeX = clampNumber(magnitudeX, 0, 100_000);
+    }
+    const magnitudeY = finiteNumber(raw.magnitudeY);
+    if (magnitudeY != null) {
+      next.magnitudeY = clampNumber(magnitudeY, 0, 100_000);
+    }
+    animators.push(next);
+  }
+  return animators;
+}
+
+function normalizeGradient(value: unknown): VideoLayerGradient | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  const startColor =
+    typeof raw.startColor === "string" ? raw.startColor.trim() : "";
+  const endColor =
+    typeof raw.endColor === "string" ? raw.endColor.trim() : "";
+  if (!/^#([0-9a-f]{6}|[0-9a-f]{8})$/i.test(startColor)) return null;
+  if (!/^#([0-9a-f]{6}|[0-9a-f]{8})$/i.test(endColor)) return null;
+  const gradient: VideoLayerGradient = {
+    startColor: startColor.slice(0, 16),
+    endColor: endColor.slice(0, 16),
+  };
+  if (typeof raw.type === "string" && ALIGHT_GRADIENT_TYPES.has(raw.type)) {
+    gradient.type = raw.type as NonNullable<VideoLayerGradient["type"]>;
+  }
+  const point = (input: unknown): readonly [number, number] | null => {
+    if (!Array.isArray(input) || input.length !== 2) return null;
+    const x = finiteNumber(input[0]);
+    const y = finiteNumber(input[1]);
+    if (x == null || y == null) return null;
+    return [clampNumber(x, -8, 8), clampNumber(y, -8, 8)] as const;
+  };
+  const start = point(raw.start);
+  if (start) gradient.start = start;
+  const end = point(raw.end);
+  if (end) gradient.end = end;
+  return gradient;
+}
+
 /**
  * Validates the declarative layer list a scene can ship for editor export.
  * This is deliberately forgiving: a malformed layer is dropped (the canvas
@@ -301,6 +597,19 @@ export function normalizeVideoLayers(
       ...(raw.fit === "fill" || raw.fit === "fit" ? { fit: raw.fit } : {}),
     };
 
+    const scale = finiteNumber(raw.scale);
+    if (scale != null) layer.scale = clampNumber(scale, 0.01, 100);
+    if (typeof raw.blend === "string") {
+      const blend = raw.blend.trim().toLowerCase();
+      if (ALIGHT_BLEND_MODES.has(blend)) layer.blend = blend;
+    }
+    const effects = normalizeLayerEffects(raw.effects);
+    if (effects.length > 0) layer.effects = effects;
+    const animators = normalizeLayerAnimators(raw.animators);
+    if (animators.length > 0) layer.animators = animators;
+    const gradient = normalizeGradient(raw.gradient);
+    if (gradient && type !== "image") layer.gradient = gradient;
+
     if (type === "text") {
       const text = typeof raw.text === "string" ? raw.text.slice(0, 4_000) : "";
       if (!text.trim()) continue;
@@ -345,6 +654,11 @@ export function normalizeVideoLayers(
         ] as const) {
           const value = finiteNumber(key[field]);
           if (value != null) next[field] = value;
+        }
+        const keyScale = finiteNumber(key.scale);
+        if (keyScale != null) next.scale = clampNumber(keyScale, 0.01, 100);
+        if (typeof key.easing === "string" && key.easing.trim()) {
+          next.easing = key.easing.trim().slice(0, 160);
         }
         keys.push(next);
       }

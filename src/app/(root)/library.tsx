@@ -1,17 +1,15 @@
 import * as LegacyFileSystem from "expo-file-system/legacy";
 import { FlashList } from "@shopify/flash-list";
 import * as IntentLauncher from "expo-intent-launcher";
-import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import {
   ChevronLeft,
   File as FileIcon,
   Download,
   Trash2,
-  FolderOpen,
-  ChevronRight,
 } from "lucide-react-native";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, Fragment, type ReactNode } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -19,7 +17,6 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  Switch,
   Text,
   View,
 } from "react-native";
@@ -28,6 +25,7 @@ import { Container } from "@/components/shared/container";
 import { SearchBox } from "@/components/shared/search-box";
 import { Button } from "@/components/ui/button";
 import { WorkspaceThumbnail } from "@/components/ui/workspace-thumbnail";
+import { WorkspaceVideoThumbnail } from "@/components/ui/workspace-video-thumbnail";
 import { LibraryImageGrid } from "@/components/ui/library-image-grid";
 import { FileRowIcon } from "@/components/ui/file-row-icon";
 import {
@@ -48,18 +46,16 @@ import { loadLibraryCatalog } from "@/core/services/library-service";
 import {
   isDocumentWorkspaceFile,
   isTextWorkspaceFile,
+  isVideoWorkspaceFile,
   resolveWorkspaceFile,
 } from "@/core/services/workspace-file-service";
 import type { WorkspaceFile } from "@/core/types/app-state";
 import { cn } from "@/core/utils";
 import { useChat } from "@/hooks/use-chat";
 import { useTheme } from "@/hooks/use-theme";
-import { useHarness } from "@/providers/harness-state";
 import { formatFileKindLabel } from "@/modules/files/file-type-label";
 import {
   filterLibraryFiles,
-  groupLibraryFiles,
-  UNASSIGNED_LIBRARY_ID,
   type LibraryCatalog,
   type LibraryCategory,
   type LibraryFile,
@@ -69,28 +65,26 @@ const CATEGORIES: { id: LibraryCategory; label: string }[] = [
   { id: "all", label: "All" },
   { id: "images", label: "Images" },
   { id: "videos", label: "Videos" },
-  { id: "audio", label: "Audio" },
   { id: "docs", label: "Docs" },
+  { id: "others", label: "Others" },
 ];
+
+/**
+ * Short lists render inline so the card hugs its rows instead of stretching an
+ * empty bordered panel down the screen. Longer lists switch to FlashList.
+ */
+const INLINE_FILE_LIST_LIMIT = 6;
 
 export default function LibraryScreen() {
   const theme = useTheme();
   const router = useRouter();
   const sqlite = useSQLiteContext();
-  const harness = useHarness();
-  const params = useLocalSearchParams<{ conversationId?: string }>();
-  const { deleteWorkspaceFile, refreshWorkspaceFiles, currentConversation, messages } =
-    useChat();
+  const { deleteWorkspaceFile, refreshWorkspaceFiles } = useChat();
   const [catalog, setCatalog] = useState<LibraryCatalog>({ files: [], conversations: [] });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [viewMode, setViewMode] = useState<"chats" | "files">("chats");
-  const [conversationId, setConversationId] = useState<string | undefined>(params.conversationId);
-  const [showIntermediate, setShowIntermediate] = useState(false);
   const loadGeneration = useRef(0);
-  const live = useRef({ conversation: currentConversation, messages, linkedId: harness.linkedConversationId });
-  live.current = { conversation: currentConversation, messages, linkedId: harness.linkedConversationId };
   const [category, setCategory] = useState<LibraryCategory>("all");
   const [openingFileId, setOpeningFileId] = useState<string | null>(null);
   const [downloadingFileId, setDownloadingFileId] = useState<string | null>(null);
@@ -113,22 +107,13 @@ export default function LibraryScreen() {
       : false;
   };
 
-  useEffect(() => {
-    setConversationId(params.conversationId);
-    setQuery("");
-  }, [params.conversationId]);
-
   const reload = useCallback(async () => {
     const generation = ++loadGeneration.current;
     setLoading(true);
     setError(null);
     try {
-      const current = live.current;
       const [next] = await Promise.all([
-        loadLibraryCatalog(sqlite, current.conversation ? {
-          conversation: { ...current.conversation, id: current.linkedId ?? current.conversation.id },
-          messages: current.messages,
-        } : undefined),
+        loadLibraryCatalog(sqlite),
         refreshWorkspaceFiles(),
       ]);
       if (generation === loadGeneration.current) setCatalog(next);
@@ -147,12 +132,8 @@ export default function LibraryScreen() {
   }, [reload]));
 
   const filteredFiles = useMemo(() => filterLibraryFiles(catalog, {
-    query, category, conversationId, showIntermediate,
-  }), [catalog, category, conversationId, query, showIntermediate]);
-  const groups = useMemo(() => groupLibraryFiles(catalog, filteredFiles), [catalog, filteredFiles]);
-  const selectedTitle = conversationId === UNASSIGNED_LIBRARY_ID ? "Unassigned"
-    : catalog.conversations.find((chat) => chat.id === conversationId)?.title;
-  const showFolders = !conversationId && viewMode === "chats";
+    query, category, showIntermediate: true,
+  }), [catalog, category, query]);
 
   const handleOpenFile = async (workspaceFile: LibraryFile) => {
     setOpeningFileId(workspaceFile.id);
@@ -277,20 +258,39 @@ export default function LibraryScreen() {
     );
   };
 
+  const renderLibraryFile = (file: LibraryFile) => (
+    <LibraryFileRow
+      file={file}
+      opening={openingFileId === file.id}
+      downloading={downloadingFileId === file.id}
+      deleting={deletingFileId === file.id}
+      onOpen={() => {
+        handleOpenFile(file).catch(console.error);
+      }}
+      onDownload={() => {
+        handleDownloadFile(file).catch(console.error);
+      }}
+      onDelete={
+        file.generated
+          ? undefined
+          : () => {
+              handleDeleteFile(file);
+            }
+      }
+    />
+  );
+
   return (
     <Container
       scroll={false}
-      contentClassName="gap-sp-4 py-sp-4"
+      contentClassName="gap-sp-3 py-sp-4"
       includeBottomTabInset={false}
     >
       <View className="flex-row items-center gap-sp-2">
         <Button
           leftIcon={<ChevronLeft color={theme.text} size={16} />}
           onPress={() => {
-            if (conversationId && !params.conversationId) {
-              setConversationId(undefined);
-              setQuery("");
-            } else if (router.canGoBack()) {
+            if (router.canGoBack()) {
               router.back();
             } else {
               router.dismissTo("/");
@@ -299,42 +299,19 @@ export default function LibraryScreen() {
           size="icon-xs"
           variant="ghost"
         />
-        <View className="min-w-0 flex-1">
-          <Text numberOfLines={1} className="font-sans text-xl font-semibold text-foreground dark:text-foreground-dark">
-            {conversationId ? "Media & files" : "Library"}
-          </Text>
-          {conversationId ? (
-            <Text numberOfLines={1} className="font-sans text-xs text-muted-foreground dark:text-muted-foreground-dark">
-              {selectedTitle ?? "Chat"}
-            </Text>
-          ) : null}
-        </View>
+        <Text numberOfLines={1} className="min-w-0 flex-1 font-sans text-xl font-semibold text-foreground dark:text-foreground-dark">
+          Library
+        </Text>
       </View>
 
       <SearchBox
-        accessibilityLabel={conversationId ? "Search this chat's media and files" : "Search library"}
+        accessibilityLabel="Search library"
         onChangeText={setQuery}
-        placeholder={conversationId ? "Search this chat's files" : "Search files or chats"}
+        placeholder="Search files"
         value={query}
         autoCapitalize="none"
         autoCorrect={false}
       />
-
-      {!conversationId ? (
-        <View className="flex-row gap-sp-2">
-          {(["chats", "files"] as const).map((mode) => (
-            <Button
-              key={mode}
-              accessibilityState={{ selected: viewMode === mode }}
-              className="flex-1"
-              onPress={() => setViewMode(mode)}
-              variant={viewMode === mode ? "secondary" : "ghost"}
-            >
-              {mode === "chats" ? "By chat" : "All files"}
-            </Button>
-          ))}
-        </View>
-      ) : null}
 
       <View>
         <ScrollView
@@ -351,7 +328,7 @@ export default function LibraryScreen() {
                 accessibilityRole="button"
                 accessibilityState={{ selected: active }}
                 className={cn(
-                  "items-center rounded-ui border px-sp-3 py-sp-2",
+                  "items-center rounded-ui border px-sp-3 py-sp-1",
                   active
                     ? "border-foreground bg-secondary dark:border-foreground-dark dark:bg-secondary-dark"
                     : "border-border bg-card dark:border-border-dark dark:bg-card-dark",
@@ -377,16 +354,6 @@ export default function LibraryScreen() {
         </ScrollView>
       </View>
 
-      <View className="flex-row items-center justify-between gap-sp-2">
-        <Text className="font-sans text-xs text-muted-foreground dark:text-muted-foreground-dark">
-          {filteredFiles.length} {filteredFiles.length === 1 ? "file" : "files"}
-        </Text>
-        <View className="flex-row items-center gap-sp-2">
-          <Text className="font-sans text-xs text-muted-foreground dark:text-muted-foreground-dark">Include previews</Text>
-          <Switch accessibilityLabel="Include previews and intermediate files" value={showIntermediate} onValueChange={setShowIntermediate} />
-        </View>
-      </View>
-
       {loading ? (
         <View className="flex-1 items-center justify-center"><ActivityIndicator color={theme.textSecondary} /></View>
       ) : error ? (
@@ -394,38 +361,22 @@ export default function LibraryScreen() {
           <Text accessibilityRole="alert" className="font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark">{error}</Text>
           <Button onPress={() => { void reload(); }} variant="secondary">Retry</Button>
         </View>
-      ) : showFolders && groups.length > 0 ? (
-        <View className="min-h-0 flex-1">
-          <FlashList
-            data={groups}
-            keyExtractor={(group) => group.id}
-            keyboardShouldPersistTaps="handled"
-            renderItem={({ item: group }) => (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`${group.title}, ${group.files.length} files`}
-                className="mb-sp-3 flex-row items-center gap-sp-3 rounded-card border border-border bg-card p-sp-4 dark:border-border-dark dark:bg-card-dark"
-                onPress={() => { setConversationId(group.id); }}
-              >
-                <FolderOpen color={theme.textSecondary} size={28} />
-                <View className="min-w-0 flex-1 gap-1">
-                  <Text numberOfLines={1} className="font-sans text-base font-medium text-foreground dark:text-foreground-dark">{group.title}</Text>
-                  <Text className="font-sans text-xs text-muted-foreground dark:text-muted-foreground-dark">
-                    {group.files.length} {group.files.length === 1 ? "file" : "files"}{group.size ? ` · ${formatBytes(group.size)}` : ""}
-                  </Text>
-                </View>
-                <ChevronRight color={theme.textSecondary} size={18} />
-              </Pressable>
-            )}
-          />
-        </View>
       ) : filteredFiles.length > 0 ? (
-        category === "images" ? (
+        category === "images" || category === "videos" ? (
           <View className="min-h-0 flex-1 -mx-1">
             <LibraryImageGrid
               files={filteredFiles}
               onOpen={(file) => { void handleOpenFile(file); }}
             />
+          </View>
+        ) : filteredFiles.length <= INLINE_FILE_LIST_LIMIT ? (
+          <View className="overflow-hidden rounded-card border border-border bg-card dark:border-border-dark dark:bg-card-dark">
+            {filteredFiles.map((file, index) => (
+              <Fragment key={file.id}>
+                {index > 0 ? <Separator /> : null}
+                {renderLibraryFile(file)}
+              </Fragment>
+            ))}
           </View>
         ) : (
         <View className="min-h-0 flex-1 overflow-hidden rounded-card border border-border bg-card dark:border-border-dark dark:bg-card-dark">
@@ -437,36 +388,15 @@ export default function LibraryScreen() {
             keyboardShouldPersistTaps="handled"
             extraData={{ openingFileId, downloadingFileId, deletingFileId }}
             ItemSeparatorComponent={Separator}
-            renderItem={({ item: file }) => (
-              <LibraryFileRow
-                file={file}
-                opening={openingFileId === file.id}
-                downloading={downloadingFileId === file.id}
-                deleting={deletingFileId === file.id}
-                onOpen={() => {
-                  handleOpenFile(file).catch(console.error);
-                }}
-                onDownload={() => {
-                  handleDownloadFile(file).catch(console.error);
-                }}
-                onDelete={
-                  file.generated
-                    ? undefined
-                    : () => {
-                        handleDeleteFile(file);
-                      }
-                }
-              />
-            )}
+            renderItem={({ item: file }) => renderLibraryFile(file)}
           />
         </View>
         )
       ) : (
         <Text className="font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark">
           {query.trim()
-            ? `No files or chats match “${query.trim()}”.`
-            : conversationId ? "No matching media or files in this chat. Try another category or include previews."
-            : "No matching files yet. Upload or create files in a chat, or include previews."}
+            ? `No files match “${query.trim()}”.`
+            : "No files in the workspace yet. Ask the agent to create files or upload one from the chat screen."}
         </Text>
       )}
       <FilePreviewDialog
@@ -504,6 +434,7 @@ function LibraryFileRow({
 }) {
   const theme = useTheme();
   const isImage = file.mimeType?.startsWith("image/");
+  const isVideo = isVideoWorkspaceFile(file);
   const uri = file.uri;
   const subtitle = [
     formatFileKindLabel(file),
@@ -530,6 +461,12 @@ function LibraryFileRow({
               size={48}
               uri={uri}
               style={{ height: 48, width: 48 }}
+            />
+          ) : isVideo ? (
+            <WorkspaceVideoThumbnail
+              size={48}
+              updatedAt={file.updatedAt}
+              uri={uri}
             />
           ) : isTextWorkspaceFile(file) || isDocumentWorkspaceFile(file) ? (
             <FileRowIcon file={file} color={theme.text} size={20} />

@@ -14,11 +14,20 @@ describe("large attachment list regression guards", () => {
     expect(source).toContain("windowSize={3}");
   });
 
-  it("virtualizes All/Docs in the library without an enclosing ScrollView", () => {
+  it("virtualizes large library file lists and only inlines short ones", () => {
     const source = readFileSync(new URL("../../../app/(root)/library.tsx", import.meta.url), "utf8");
     expect(source).toContain("scroll={false}");
     expect(source).toContain("data={filteredFiles}");
-    expect(source).not.toContain("filteredFiles.map(");
+    expect(source).toContain("INLINE_FILE_LIST_LIMIT = 6");
+    // The eager map is allowed only inside the bounded branch: a short list
+    // renders inline so its card hugs the rows instead of stretching, while
+    // anything longer stays virtualized through FlashList.
+    const inlineGuardAt = source.indexOf(
+      "filteredFiles.length <= INLINE_FILE_LIST_LIMIT",
+    );
+    const inlineMapAt = source.indexOf("filteredFiles.map(");
+    expect(inlineGuardAt).toBeGreaterThan(-1);
+    expect(inlineMapAt).toBeGreaterThan(inlineGuardAt);
   });
 
   it("does not load full-resolution originals a second time in the image grid", () => {

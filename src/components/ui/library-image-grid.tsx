@@ -1,12 +1,15 @@
 import { FlashList, useRecyclingState } from "@shopify/flash-list";
 import { Image } from "expo-image";
-import { ImageOff } from "lucide-react-native";
+import { ImageOff, Play } from "lucide-react-native";
 import { Pressable, Text, View } from "react-native";
+import type { ReactNode } from "react";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 
 import type { LibraryFile } from "@/modules/files/library-catalog";
+import { isVideoWorkspaceFile } from "@/core/services/workspace-file-service";
 import { useTheme } from "@/hooks/use-theme";
 import { useWorkspaceThumbnail } from "@/hooks/use-workspace-thumbnail";
+import { useWorkspaceVideoThumbnail } from "@/hooks/use-workspace-video-thumbnail";
 
 const FALLBACK_BLURHASH = "LEHV6nWB2yk8pyo0adR*.7kCMdnj";
 
@@ -32,7 +35,9 @@ export function LibraryImageGrid(props: GalleryProps) {
 }
 
 function ImageTile({ file, index, gallery }: { file: LibraryFile; index: number; gallery: GalleryProps }) {
-  return <LoadedImageTile key={`${file.id}:${file.updatedAt}`} file={file} index={index} gallery={gallery} />;
+  return isVideoWorkspaceFile(file)
+    ? <VideoTile key={`${file.id}:${file.updatedAt}`} file={file} gallery={gallery} />
+    : <LoadedImageTile key={`${file.id}:${file.updatedAt}`} file={file} index={index} gallery={gallery} />;
 }
 
 function LoadedImageTile({ file, index, gallery }: { file: LibraryFile; index: number; gallery: GalleryProps }) {
@@ -45,6 +50,84 @@ function LoadedImageTile({ file, index, gallery }: { file: LibraryFile; index: n
   const [failed, setFailed] = useRecyclingState(false, [cacheKey]);
 
   return (
+    <TileFrame file={file} gallery={gallery}>
+      <Image
+        source={thumbnail}
+        autoplay={false}
+        placeholder={{ blurhash: FALLBACK_BLURHASH }}
+        placeholderContentFit="cover"
+        contentFit="cover"
+        cachePolicy="disk"
+        recyclingKey={cacheKey}
+        transition={250}
+        // The bounded decode is async, so `thumbnail` is null on the first
+        // frames and `source` resolves to an empty list — expo-image reports
+        // that as an error, but it is the placeholder window, not a broken
+        // file. Only latch a failure once a real ref is being displayed, and
+        // clear it again if a later load for this row succeeds.
+        onError={() => {
+          if (thumbnail) setFailed(true);
+        }}
+        onLoad={() => setFailed(false)}
+        style={{ width: "100%", aspectRatio: thumbnail && thumbnail.height > 0 ? thumbnail.width / thumbnail.height : (index % 3 === 0 ? 0.75 : index % 3 === 1 ? 1.2 : 1) }}
+      />
+      {failed ? (
+        <View className="absolute inset-0 items-center justify-center gap-2 bg-secondary dark:bg-secondary-dark">
+          <ImageOff color={theme.textSecondary} size={24} />
+          <Text className="font-sans text-xs" style={{ color: theme.textSecondary }}>Image unavailable</Text>
+        </View>
+      ) : null}
+    </TileFrame>
+  );
+}
+
+/**
+ * Videos use the same gallery tiles as images: a still frame when one can be
+ * extracted, otherwise a dark placeholder, with a play badge on top so a clip
+ * is never mistaken for a photo.
+ */
+function VideoTile({ file, gallery }: { file: LibraryFile; gallery: GalleryProps }) {
+  const theme = useTheme();
+  const uri = file.uri;
+  const thumbnail = useWorkspaceVideoThumbnail(uri, file.updatedAt);
+
+  return (
+    <TileFrame file={file} gallery={gallery}>
+      {thumbnail ? (
+        <Image
+          cachePolicy="disk"
+          contentFit="cover"
+          recyclingKey={`${file.id}:${file.updatedAt}`}
+          source={thumbnail}
+          transition={250}
+          style={{ width: "100%", aspectRatio: 16 / 9 }}
+        />
+      ) : (
+        <View className="items-center justify-center bg-secondary dark:bg-secondary-dark" style={{ width: "100%", aspectRatio: 16 / 9 }}>
+          <Play color={theme.text} size={28} />
+        </View>
+      )}
+      {thumbnail ? (
+        <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
+          <View className="h-12 w-12 items-center justify-center rounded-full bg-black/50">
+            <Play color="#fff" fill="#fff" size={22} />
+          </View>
+        </View>
+      ) : null}
+    </TileFrame>
+  );
+}
+
+function TileFrame({
+  children,
+  file,
+  gallery,
+}: {
+  children: ReactNode;
+  file: LibraryFile;
+  gallery: GalleryProps;
+}) {
+  return (
     <View style={{ paddingHorizontal: 5, paddingBottom: 14 }}>
       <Pressable
         accessibilityLabel={`Preview ${file.displayName}`}
@@ -53,32 +136,7 @@ function LoadedImageTile({ file, index, gallery }: { file: LibraryFile; index: n
         className="overflow-hidden rounded-2xl bg-secondary dark:bg-secondary-dark"
         style={({ pressed }) => ({ opacity: pressed ? 0.8 : 1 })}
       >
-        <Image
-          source={thumbnail}
-          autoplay={false}
-          placeholder={{ blurhash: FALLBACK_BLURHASH }}
-          placeholderContentFit="cover"
-          contentFit="cover"
-          cachePolicy="disk"
-          recyclingKey={cacheKey}
-          transition={250}
-          // The bounded decode is async, so `thumbnail` is null on the first
-          // frames and `source` resolves to an empty list — expo-image reports
-          // that as an error, but it is the placeholder window, not a broken
-          // file. Only latch a failure once a real ref is being displayed, and
-          // clear it again if a later load for this row succeeds.
-          onError={() => {
-            if (thumbnail) setFailed(true);
-          }}
-          onLoad={() => setFailed(false)}
-          style={{ width: "100%", aspectRatio: thumbnail && thumbnail.height > 0 ? thumbnail.width / thumbnail.height : (index % 3 === 0 ? 0.75 : index % 3 === 1 ? 1.2 : 1) }}
-        />
-        {failed ? (
-          <View className="absolute inset-0 items-center justify-center gap-2 bg-secondary dark:bg-secondary-dark">
-            <ImageOff color={theme.textSecondary} size={24} />
-            <Text className="font-sans text-xs" style={{ color: theme.textSecondary }}>Image unavailable</Text>
-          </View>
-        ) : null}
+        {children}
         <View pointerEvents="none" className="absolute inset-x-0 bottom-0" style={{ height: 72 }}>
           <Svg width="100%" height="100%">
             <Defs>

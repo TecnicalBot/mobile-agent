@@ -1,4 +1,9 @@
-export type HarnessID = "opencode" | "antigravity" | "claude";
+import {
+  ACP_PROFILES,
+  type AcpHarnessID,
+} from "@/modules/harnesses/acp-profile";
+
+export type HarnessID = "opencode" | AcpHarnessID;
 
 export type HarnessDefinition = {
   id: HarnessID;
@@ -11,27 +16,26 @@ export type HarnessDefinition = {
   description: string;
 };
 
-export const SUPPORTED_HARNESSES = [
-  {
-    id: "opencode",
-    label: "OpenCode",
-    phoneTools: true,
-    description: "Host harness with device sharing",
-  },
-  {
-    id: "antigravity",
-    label: "Antigravity",
-    phoneTools: true,
-    description: "Google Antigravity over an ACP bridge",
-    signInHint:
-      "Run `agy acp --login` on the computer running the bridge, then tap Refresh. The app never stores Antigravity credentials.",
-  },
-  {
-    id: "claude",
-    label: "Claude",
-    phoneTools: true,
-    description: "Claude Code over an ACP bridge",
-    signInHint:
-      "Run `claude auth login` on the computer running the bridge to use a Claude subscription (or set ANTHROPIC_API_KEY), then tap Refresh. The app never stores Claude credentials.",
-  },
-] as const satisfies readonly HarnessDefinition[];
+const OPENCODE_HARNESS = {
+  id: "opencode",
+  label: "OpenCode",
+  phoneTools: true,
+  description: "Host harness with device sharing",
+} as const satisfies HarnessDefinition;
+
+/**
+ * The settings list is derived from the ACP profile manifest so a new harness
+ * cannot appear in the transport layer without appearing in settings.
+ */
+export const SUPPORTED_HARNESSES: readonly HarnessDefinition[] = [
+  OPENCODE_HARNESS,
+  ...ACP_PROFILES.map(
+    (profile): HarnessDefinition => ({
+      id: profile.id,
+      label: profile.label,
+      phoneTools: profile.phoneTools,
+      description: profile.description,
+      signInHint: profile.signInHint,
+    }),
+  ),
+];

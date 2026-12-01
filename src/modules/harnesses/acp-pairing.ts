@@ -1,9 +1,16 @@
 import { fetch as expoFetch } from "expo/fetch";
 
 import { normalizeAcpUrl } from "./acp-client";
-import type { AcpHarnessID } from "./acp-profile";
+import { ACP_PROFILES, type AcpHarnessID } from "./acp-profile";
 
 export const ACP_PAIRING_TYPE = "mobile-agent-acp-pair";
+
+/**
+ * A QR that carries every configured bridge is still small enough to scan
+ * comfortably. Keep a hard ceiling so an untrusted payload cannot grow without
+ * bound, and fail the manifest test if the profile list outgrows it.
+ */
+export const MAX_PAIRING_BRIDGES = 16;
 
 export type AcpPairingEntry = {
   id: AcpHarnessID;
@@ -20,7 +27,9 @@ export type AcpPairingPayload = {
   bridges: AcpPairingEntry[];
 };
 
-const HARNESS_IDS = new Set<AcpHarnessID>(["antigravity", "claude"]);
+const HARNESS_IDS = new Set<AcpHarnessID>(
+  ACP_PROFILES.map((profile) => profile.id),
+);
 const PAIRING_CODE = /^[A-Za-z0-9_-]{8,128}$/;
 
 function finiteTimestamp(value: unknown) {
@@ -69,7 +78,7 @@ export function parseAcpPairingPayload(
   if (!Array.isArray(rawBridges) || rawBridges.length === 0) {
     throw new Error("The pairing QR does not include a bridge.");
   }
-  if (rawBridges.length > 8) {
+  if (rawBridges.length > MAX_PAIRING_BRIDGES) {
     throw new Error("The pairing QR includes too many bridges.");
   }
 

@@ -21,6 +21,7 @@ import { uploadAcpHostFile } from "@/modules/harnesses/acp-host-files";
 import { resolveAcpMcpServers } from "@/modules/harnesses/acp-mcp-credentials";
 import type { AcpPhoneTools } from "@/modules/harnesses/acp-mcp";
 import {
+  ACP_DEFAULT_MODEL_ID,
   acpModeForState,
   acpModelSelection,
   acpModels,
@@ -891,6 +892,9 @@ export function useAcpHarnessController(profile: AcpHarnessProfile) {
     // A prompt can stream while config requests are in flight. Read the live
     // state at each step so this never overwrites newer messages.
     let latest = sessionsRef.current[state.id] ?? state;
+    if (model.modelId === ACP_DEFAULT_MODEL_ID) {
+      return { ...latest, modelId: null };
+    }
     const selection = acpModelSelection(model, latest.configOptions);
     let configs = latest.configOptions;
     const modelOption = configs.find(
@@ -910,6 +914,23 @@ export function useAcpHarnessController(profile: AcpHarnessProfile) {
         { timeoutMs: 20000, signal },
       );
       if (result?.configOptions?.length) configs = result.configOptions;
+    } else if (
+      !modelOption &&
+      latest.models.some((entry) => entry.modelId === model.modelId)
+    ) {
+      // Gemini CLI and Kiro CLI v2 advertise models through the legacy
+      // `models` field and change them with `session/set_model` instead of a
+      // config option. Keep this best-effort so an adapter that advertises a
+      // list without supporting the call still lets the chat start.
+      try {
+        await api.request(
+          "session/set_model",
+          { sessionId: latest.id, modelId: model.modelId },
+          { timeoutMs: 20000, signal },
+        );
+      } catch (cause) {
+        console.warn(`Could not set the ${profile.label} model.`, cause);
+      }
     }
     if (selection.thoughtValue) {
       const thoughtOption = configs.find(
@@ -954,7 +975,29 @@ export function useAcpHarnessController(profile: AcpHarnessProfile) {
     const option = latest.configOptions.find(
       (entry) => entry.id === "mode" || entry.category === "mode",
     );
-    if (!option) return { ...latest, modeId: modeID };
+    if (!option) {
+      // Older agents (Gemini CLI, Cursor, Kiro v2) expose modes through the
+      // legacy `modes` field and switch them with `session/set_mode`.
+      if (latest.modes?.availableModes.some((mode) => mode.id === modeID)) {
+        try {
+          await api.request(
+            "session/set_mode",
+            { sessionId: latest.id, modeId: modeID },
+            { timeoutMs: 20000, signal },
+          );
+        } catch (cause) {
+          console.warn(`Could not set the ${profile.label} mode.`, cause);
+        }
+      }
+      latest = sessionsRef.current[state.id] ?? latest;
+      return {
+        ...latest,
+        modeId: modeID,
+        modes: latest.modes
+          ? { ...latest.modes, currentModeId: modeID }
+          : latest.modes,
+      };
+    }
     if (String(option.currentValue) === modeID) {
       latest = sessionsRef.current[state.id] ?? latest;
       return {

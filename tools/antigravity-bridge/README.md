@@ -32,9 +32,9 @@ curl -fsSL https://raw.githubusercontent.com/tecnicalbot/mobile-agent/main/tools
 mabridge
 ```
 
-`mabridge` starts both harnesses on the LAN, binds to `0.0.0.0`, and prints a
+`mabridge` starts every installed harness on the LAN, binds to `0.0.0.0`, and prints a
 one-time pairing QR. In the app, open **Settings → Harnesses → Antigravity** and
-scan the QR. The same QR configures Claude too. The code expires after five
+scan the QR. The same QR configures the other installed harnesses too. The code expires after five
 minutes and can be used once.
 
 Useful variants:
@@ -53,23 +53,22 @@ You can still download just the bridge without the installer:
 curl -fsSL https://raw.githubusercontent.com/tecnicalbot/mobile-agent/main/tools/acp-bridge/bridge.mjs \
   -o mobile-agent-bridge.mjs
 
-# Both harnesses, with a pairing QR:
+# Every installed harness, with a pairing QR:
 node mobile-agent-bridge.mjs --harness all --lan --pair
 
 # Only Antigravity:
 node mobile-agent-bridge.mjs --harness antigravity --lan --pair
 ```
 
-The downloaded file contains both harness profiles, the shared token logic,
+The downloaded file contains every harness profile, the shared token logic,
 pairing endpoints, and the upload endpoint. The QR renderer is optional; without
 `qrcode-terminal`, `--pair` prints the pairing payload for the installer-managed
 command instead of drawing a QR. Repo contributors can keep using the launchers
 below.
 
-## Run both harnesses
+## Run every harness
 
-If Antigravity and Claude are both installed on the same computer, the installed
-command starts both harnesses with one command:
+The installed command starts every harness CLI it can find with one command:
 
 ```bash
 mabridge
@@ -83,18 +82,20 @@ node tools/start-bridges.mjs --lan --pair
 npm run bridges -- --lan --pair
 ```
 
-This starts:
+With Antigravity and Claude installed, this starts:
 
 - Antigravity on `http://<LAN-IP>:7801`
 - Claude on `http://<LAN-IP>:7802`
 
-Both share the same stable token file, so you only pair or paste one token into
-the app. `--pair` prints one QR containing both bridges; the app redeems each
-short-lived code and saves the connections. Each harness still runs in its own
-process, so restarting or crashing one does not stop the other.
+Other harnesses use their own ports, from Codex on `7803` through Mistral Vibe
+on `7811`. Every bridge shares the same stable token file, so you only pair or
+paste one token into the app. `--pair` prints one QR containing every started
+bridge; the app redeems each short-lived code and saves the connections. Each
+harness still runs in its own process, so restarting or crashing one does not
+stop the others.
 
-Use `--only claude` (or `--only antigravity`) to start one, and
-`--antigravity-port` / `--claude-port` to change ports.
+Use `--only <harness>` to start one, and `--<harness>-port` to change a port.
+`mabridge --help` lists every harness and its default port.
 
 ## Run
 

@@ -278,8 +278,8 @@ if [ "\${1:-}" = "--update" ]; then
   exit 0
 fi
 
-# Default to both harnesses on the LAN. An explicit --host or --lan wins.
-# Print a one-time pairing QR unless --no-pair is given.
+# Default to every installed harness on the LAN. An explicit --host or --lan
+# wins. Print a one-time pairing QR unless --no-pair is given.
 want_lan=1
 want_pair=1
 for arg in "\$@"; do
@@ -369,22 +369,40 @@ say "  command: mabridge"
 say "  bridge:  $MAB_HOME/bridge.mjs"
 say "  token:   $MAB_TOKEN_FILE"
 say ""
-have_agy=0
-have_claude=0
-if have agy; then
-  have_agy=1
-  say "✓ Antigravity CLI: $(command -v agy)"
-else
-  warn "Antigravity CLI (agy) not found. Install it, then run: agy acp --login"
-fi
-if have claude-agent-acp; then
-  have_claude=1
-  say "✓ Claude ACP adapter: $(command -v claude-agent-acp)"
-else
-  warn "Claude ACP adapter not found. Install: npm install -g @agentclientprotocol/claude-agent-acp"
-fi
+have_any=0
+check_harness() {
+  label=$1
+  command=$2
+  fallback=$3
+  hint=$4
+  found=""
+  if have "$command"; then
+    found=$(command -v "$command")
+  elif [ -n "$fallback" ] && have "$fallback"; then
+    found=$(command -v "$fallback")
+  fi
+  if [ -n "$found" ]; then
+    have_any=1
+    say "✓ $label: $found"
+  else
+    warn "$label not found. $hint"
+  fi
+}
+
+check_harness "Antigravity" "agy" "" "Install it, then run: agy acp --login"
+check_harness "Claude" "claude-agent-acp" "" "Install: npm install -g @agentclientprotocol/claude-agent-acp"
+check_harness "Codex" "codex-acp" "" "Install: npm install -g @agentclientprotocol/codex-acp"
+check_harness "Gemini CLI" "gemini" "" "Install Gemini CLI, then run: gemini --acp"
+check_harness "Qwen Code" "qwen" "" "Install Qwen Code, then run: qwen --acp"
+check_harness "Kimi Code" "kimi" "" "Install Kimi Code CLI, then run: kimi acp"
+check_harness "GitHub Copilot" "copilot" "" "Install GitHub Copilot CLI, then run: copilot --acp --stdio"
+check_harness "Goose" "goose" "" "Install Goose, then run: goose acp"
+check_harness "Cursor" "agent" "cursor-agent" "Install the Cursor CLI (agent or cursor-agent), then run: agent acp"
+check_harness "Kiro" "kiro-cli" "" "Install Kiro CLI, then run: kiro-cli acp"
+check_harness "Mistral Vibe" "vibe-acp" "" "Install: uv tool install mistral-vibe"
+
 say ""
-if [ "$have_agy" -eq 1 ] || [ "$have_claude" -eq 1 ]; then
+if [ "$have_any" -eq 1 ]; then
   say "Start your installed harnesses on the LAN and print a pairing QR:"
 else
   say "No harness CLI is installed yet. Install one of the above, then start:"
@@ -395,16 +413,18 @@ say ""
 say "Open Settings → Harnesses in the mobile app and scan the QR."
 say "The code is single-use and expires in 5 minutes."
 say "Use --no-pair to skip the QR, or add the URLs manually:"
-if [ "$have_agy" -eq 1 ]; then
-  say "  Antigravity: http://$lan_ip:7801"
-else
-  say "  Antigravity: http://$lan_ip:7801 (after installing agy)"
-fi
-if [ "$have_claude" -eq 1 ]; then
-  say "  Claude:      http://$lan_ip:7802"
-else
-  say "  Claude:      http://$lan_ip:7802 (after installing claude-agent-acp)"
-fi
-say "  Token:       $token"
+say "  Antigravity:     http://$lan_ip:7801"
+say "  Claude:          http://$lan_ip:7802"
+say "  Codex:           http://$lan_ip:7803"
+say "  Gemini CLI:      http://$lan_ip:7804"
+say "  Qwen Code:       http://$lan_ip:7805"
+say "  Kimi Code:       http://$lan_ip:7806"
+say "  GitHub Copilot:  http://$lan_ip:7807"
+say "  Goose:           http://$lan_ip:7808"
+say "  Cursor:          http://$lan_ip:7809"
+say "  Kiro:            http://$lan_ip:7810"
+say "  Mistral Vibe:    http://$lan_ip:7811"
+say "Only installed harnesses are started by mabridge."
+say "  Token:           $token"
 say ""
 say "Update later with: mabridge --update"

@@ -765,6 +765,19 @@ export function acpModelSelection(
   };
 }
 
+/**
+ * Model ref used when an agent does not advertise a model selector. The
+ * harness still runs with its own configured default, but the picker needs a
+ * row so the agent can be selected from the app.
+ */
+export const ACP_DEFAULT_MODEL_ID = "__mobile_agent_default_model__";
+
+export const ACP_DEFAULT_MODEL: AcpModel = {
+  modelId: ACP_DEFAULT_MODEL_ID,
+  name: "Agent default",
+  description: "Use the model configured in the agent itself.",
+};
+
 export function acpModels(
   result: Pick<AcpNewSessionResult, "models" | "configOptions">,
 ): AcpModel[] {
@@ -773,10 +786,19 @@ export function acpModels(
   const modelOption = (result.configOptions ?? []).find(
     (option) => option.id === "model" || option.category === "model",
   );
-  return (modelOption?.options ?? []).map((option) => ({
+  const configured = (modelOption?.options ?? []).map((option) => ({
     modelId: option.value,
     name: option.name,
   }));
+  if (configured.length) return configured;
+  // Some agents report a current model without listing alternatives. Expose
+  // it so a resumed session keeps its identity in the picker.
+  const currentModelId = result.models?.currentModelId;
+  if (currentModelId)
+    return [{ modelId: currentModelId, name: currentModelId }];
+  // Cursor and Goose do not expose model selection over ACP at all. A single
+  // default row keeps them usable without inventing a model id to send back.
+  return [{ ...ACP_DEFAULT_MODEL }];
 }
 
 export function acpModeForState(

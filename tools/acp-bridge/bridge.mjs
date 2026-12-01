@@ -16,12 +16,12 @@
  *
  * No required npm dependencies. Run this file directly for any harness:
  *
- *   node bridge.mjs --harness antigravity --host 0.0.0.0 --port 7801 --pair
+ *   node bridge.mjs --harness codex --host 0.0.0.0 --port 7803 --pair
  *   node bridge.mjs --harness claude --host 0.0.0.0 --port 7802 --pair
  *   node bridge.mjs --harness all --lan --pair
  *
- * The repo also has thin launchers in `antigravity-bridge/` and
- * `claude-bridge/`. The single file is the portable download.
+ * The repo also has a thin launcher for every harness under
+ * `tools/<harness>-bridge/`. The single file is the portable download.
  *
  * The token is required whenever the bridge listens on a non-loopback address.
  */
@@ -47,7 +47,7 @@ import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-export const BRIDGE_VERSION = "1.4.0";
+export const BRIDGE_VERSION = "1.5.0";
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
 const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
 const PAIRING_TTL_MS = 5 * 60 * 1000;
@@ -55,8 +55,8 @@ const PAIRING_TYPE = "mobile-agent-acp-pair";
 
 /**
  * One token file is shared by every harness bridge. Restarting a bridge (or
- * switching between Antigravity and Claude) reuses the same token instead of
- * forcing the app to reconnect.
+ * switching between harnesses) reuses the same token instead of forcing the
+ * app to reconnect.
  */
 export function defaultTokenFile() {
   if (process.env.MOBILE_AGENT_BRIDGE_TOKEN_FILE)
@@ -79,6 +79,10 @@ function readTokenFile(path) {
   }
 }
 
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
 function createTokenFile(path) {
   const token = randomBytes(32).toString("hex");
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -92,7 +96,15 @@ function createTokenFile(path) {
     return { token, created: true };
   } catch (error) {
     if (error.code === "EEXIST") {
-      const existing = readTokenFile(path);
+      // Another process is creating the file. It writes the token immediately
+      // after opening it, so retry briefly before treating the file as stale:
+      // reading it in that window would otherwise overwrite a live token and
+      // leave concurrently started bridges with different credentials.
+      let existing = readTokenFile(path);
+      for (let attempt = 0; !existing && attempt < 50; attempt += 1) {
+        sleepSync(20);
+        existing = readTokenFile(path);
+      }
       if (existing) return { token: existing, created: false };
       // A previous run left an empty token file. Fill it instead of failing.
       writeFileSync(path, `${token}\n`, { mode: 0o600 });
@@ -143,6 +155,7 @@ export function resolveBridgeToken({ host, token, tokenFile }) {
  * @property {string} commandFlag CLI flag for the agent executable.
  * @property {string} commandEnv Environment variable for the agent executable.
  * @property {string} defaultCommand Default agent executable.
+ * @property {string[]} [fallbackCommands] Alternate executable names to try.
  * @property {string[]} defaultArgs Arguments always passed to the agent.
  * @property {string} argFlag CLI flag for repeated extra agent arguments.
  * @property {boolean} supportsAddDir Whether the agent accepts `--add-dir`.
@@ -192,6 +205,188 @@ export const CLAUDE_PROFILE = {
   installHint:
     "Install it with `npm install -g @agentclientprotocol/claude-agent-acp`.",
   acceptedTokenHeaders: ["x-claude-token", "x-agent-token"],
+};
+
+/** @type {BridgeProfile} */
+export const CODEX_PROFILE = {
+  id: "codex",
+  label: "Codex",
+  service: "codex-bridge",
+  defaultPort: 7803,
+  envPrefix: "CODEX_BRIDGE",
+  commandFlag: "--codex",
+  commandEnv: "CODEX_ACP",
+  defaultCommand: "codex-acp",
+  defaultArgs: [],
+  argFlag: "--codex-arg",
+  supportsAddDir: false,
+  supportsSkipPermissions: false,
+  signInHint:
+    "Sign in once with `codex login`, or set CODEX_API_KEY/OPENAI_API_KEY.",
+  installHint:
+    "Install the Codex ACP adapter with `npm install -g @agentclientprotocol/codex-acp`.",
+  acceptedTokenHeaders: ["x-codex-token", "x-agent-token"],
+};
+
+/** @type {BridgeProfile} */
+export const GEMINI_PROFILE = {
+  id: "gemini",
+  label: "Gemini CLI",
+  service: "gemini-bridge",
+  defaultPort: 7804,
+  envPrefix: "GEMINI_BRIDGE",
+  commandFlag: "--gemini",
+  commandEnv: "GEMINI_CLI",
+  defaultCommand: "gemini",
+  defaultArgs: ["--acp"],
+  argFlag: "--gemini-arg",
+  supportsAddDir: false,
+  supportsSkipPermissions: false,
+  signInHint: "Sign in once by running `gemini`.",
+  installHint:
+    "Install Gemini CLI, then run `gemini --acp` once to verify it starts.",
+  acceptedTokenHeaders: ["x-gemini-token", "x-agent-token"],
+};
+
+/** @type {BridgeProfile} */
+export const QWEN_PROFILE = {
+  id: "qwen",
+  label: "Qwen Code",
+  service: "qwen-bridge",
+  defaultPort: 7805,
+  envPrefix: "QWEN_BRIDGE",
+  commandFlag: "--qwen",
+  commandEnv: "QWEN_CODE",
+  defaultCommand: "qwen",
+  defaultArgs: ["--acp"],
+  argFlag: "--qwen-arg",
+  supportsAddDir: false,
+  supportsSkipPermissions: false,
+  signInHint: "Sign in once by running `qwen`.",
+  installHint:
+    "Install Qwen Code, then run `qwen --acp` once to verify it starts.",
+  acceptedTokenHeaders: ["x-qwen-token", "x-agent-token"],
+};
+
+/** @type {BridgeProfile} */
+export const KIMI_PROFILE = {
+  id: "kimi",
+  label: "Kimi Code",
+  service: "kimi-bridge",
+  defaultPort: 7806,
+  envPrefix: "KIMI_BRIDGE",
+  commandFlag: "--kimi",
+  commandEnv: "KIMI_CODE",
+  defaultCommand: "kimi",
+  defaultArgs: ["acp"],
+  argFlag: "--kimi-arg",
+  supportsAddDir: false,
+  supportsSkipPermissions: false,
+  signInHint: "Sign in once with `kimi login`.",
+  installHint:
+    "Install Kimi Code CLI, then run `kimi acp` once to verify it starts.",
+  acceptedTokenHeaders: ["x-kimi-token", "x-agent-token"],
+};
+
+/** @type {BridgeProfile} */
+export const COPILOT_PROFILE = {
+  id: "copilot",
+  label: "GitHub Copilot",
+  service: "copilot-bridge",
+  defaultPort: 7807,
+  envPrefix: "COPILOT_BRIDGE",
+  commandFlag: "--copilot",
+  commandEnv: "COPILOT_CLI",
+  defaultCommand: "copilot",
+  defaultArgs: ["--acp", "--stdio"],
+  argFlag: "--copilot-arg",
+  supportsAddDir: false,
+  supportsSkipPermissions: false,
+  signInHint: "Sign in once by running `copilot`.",
+  installHint:
+    "Install GitHub Copilot CLI, then run `copilot --acp --stdio` once to verify it starts.",
+  acceptedTokenHeaders: ["x-copilot-token", "x-agent-token"],
+};
+
+/** @type {BridgeProfile} */
+export const GOOSE_PROFILE = {
+  id: "goose",
+  label: "Goose",
+  service: "goose-bridge",
+  defaultPort: 7808,
+  envPrefix: "GOOSE_BRIDGE",
+  commandFlag: "--goose",
+  commandEnv: "GOOSE_CLI",
+  defaultCommand: "goose",
+  defaultArgs: ["acp"],
+  argFlag: "--goose-arg",
+  supportsAddDir: false,
+  supportsSkipPermissions: false,
+  signInHint: "Configure Goose once with `goose configure`.",
+  installHint:
+    "Install Goose, then run `goose acp` once to verify it starts.",
+  acceptedTokenHeaders: ["x-goose-token", "x-agent-token"],
+};
+
+/** @type {BridgeProfile} */
+export const CURSOR_PROFILE = {
+  id: "cursor",
+  label: "Cursor",
+  service: "cursor-bridge",
+  defaultPort: 7809,
+  envPrefix: "CURSOR_BRIDGE",
+  commandFlag: "--cursor",
+  commandEnv: "CURSOR_AGENT",
+  defaultCommand: "agent",
+  fallbackCommands: ["cursor-agent"],
+  defaultArgs: ["acp"],
+  argFlag: "--cursor-arg",
+  supportsAddDir: false,
+  supportsSkipPermissions: false,
+  signInHint: "Sign in once with `agent login`, or set CURSOR_API_KEY.",
+  installHint:
+    "Install the Cursor CLI (`agent` or `cursor-agent`), then run `agent acp` once to verify it starts.",
+  acceptedTokenHeaders: ["x-cursor-token", "x-agent-token"],
+};
+
+/** @type {BridgeProfile} */
+export const KIRO_PROFILE = {
+  id: "kiro",
+  label: "Kiro",
+  service: "kiro-bridge",
+  defaultPort: 7810,
+  envPrefix: "KIRO_BRIDGE",
+  commandFlag: "--kiro",
+  commandEnv: "KIRO_CLI",
+  defaultCommand: "kiro-cli",
+  defaultArgs: ["acp"],
+  argFlag: "--kiro-arg",
+  supportsAddDir: false,
+  supportsSkipPermissions: false,
+  signInHint: "Sign in once with `kiro-cli login`.",
+  installHint:
+    "Install Kiro CLI, then run `kiro-cli acp` once to verify it starts.",
+  acceptedTokenHeaders: ["x-kiro-token", "x-agent-token"],
+};
+
+/** @type {BridgeProfile} */
+export const MISTRAL_VIBE_PROFILE = {
+  id: "mistral-vibe",
+  label: "Mistral Vibe",
+  service: "mistral-vibe-bridge",
+  defaultPort: 7811,
+  envPrefix: "MISTRAL_VIBE_BRIDGE",
+  commandFlag: "--vibe",
+  commandEnv: "VIBE_ACP",
+  defaultCommand: "vibe-acp",
+  defaultArgs: [],
+  argFlag: "--vibe-arg",
+  supportsAddDir: false,
+  supportsSkipPermissions: false,
+  signInHint: "Set MISTRAL_API_KEY or sign in once by running `vibe`.",
+  installHint:
+    "Install Mistral Vibe with `uv tool install mistral-vibe`, then run `vibe-acp` once to verify it starts.",
+  acceptedTokenHeaders: ["x-vibe-token", "x-agent-token"],
 };
 
 function usage(profile) {
@@ -255,7 +450,7 @@ function parseArgs(profile, argv) {
     token: env("TOKEN") || "",
     tokenFile: env("TOKEN_FILE") || "",
     agent:
-      process.env[profile.commandEnv] || env("AGENT") || profile.defaultCommand,
+      process.env[profile.commandEnv] || env("AGENT") || resolveDefaultCommand(profile),
     cwd: env("CWD") || process.cwd(),
     addDirs: [],
     agentArgs: [],
@@ -382,6 +577,23 @@ function findExecutable(command) {
     }
   }
   return null;
+}
+
+/**
+ * Prefer the first installed executable. Some harnesses ship under different
+ * names depending on the install method (Cursor uses `agent` or
+ * `cursor-agent`), so the bridge should not require the user to know which one
+ * landed on PATH.
+ */
+function resolveDefaultCommand(profile) {
+  const candidates = [
+    profile.defaultCommand,
+    ...(profile.fallbackCommands ?? []),
+  ];
+  for (const candidate of candidates) {
+    if (findExecutable(candidate)) return candidate;
+  }
+  return profile.defaultCommand;
 }
 
 function readAgentVersion(binary) {
@@ -1027,48 +1239,64 @@ export function runBridge(profile, argv = process.argv.slice(2)) {
   process.on("SIGTERM", () => shutdown(0));
 }
 
-const BRIDGE_PROFILES = {
+export const BRIDGE_PROFILES = {
   antigravity: ANTIGRAVITY_PROFILE,
   claude: CLAUDE_PROFILE,
+  codex: CODEX_PROFILE,
+  gemini: GEMINI_PROFILE,
+  qwen: QWEN_PROFILE,
+  kimi: KIMI_PROFILE,
+  copilot: COPILOT_PROFILE,
+  goose: GOOSE_PROFILE,
+  cursor: CURSOR_PROFILE,
+  kiro: KIRO_PROFILE,
+  "mistral-vibe": MISTRAL_VIBE_PROFILE,
 };
 
+const HARNESS_NAMES = Object.keys(BRIDGE_PROFILES);
+
 function allBridgesUsage() {
+  const portLines = Object.entries(BRIDGE_PROFILES)
+    .map(([id, profile]) => {
+      const flag = `--${id}-port <n>`;
+      return `  ${flag.padEnd(26)}${profile.label} port (default ${profile.defaultPort})`;
+    })
+    .join("\n");
   return `Mobile Agent ACP bridges ${BRIDGE_VERSION}
 
 Usage:
-  node bridge.mjs --harness <antigravity|claude> [options]
-  node bridge.mjs --harness all [options]
+  node bridge.mjs --harness <${HARNESS_NAMES.join("|")}|all> [options]
   node bridge.mjs [options]                 (same as --harness all)
 
 Single-harness options:
-  node bridge.mjs --harness antigravity --help
-  node bridge.mjs --harness claude --help
+${HARNESS_NAMES.map((id) => `  node bridge.mjs --harness ${id} --help`).join("\n")}
 
 All-harness options:
-  --host <address>          Bind address for both bridges (default 0.0.0.0, LAN)
+  --host <address>          Bind address for every bridge (default 0.0.0.0, LAN)
   --lan                     Shortcut for --host 0.0.0.0
-  --antigravity-port <n>    Antigravity port (default 7801)
-  --claude-port <n>         Claude port (default 7802)
+${portLines}
   --token-file <path>       Shared stable token file
                             (default ${defaultTokenFile()})
-  --cwd <path>              Default session working directory for both
-  --only <harness>          Start only "antigravity" or "claude"
+  --cwd <path>              Default session working directory for every bridge
+  --only <harness>          Start only one harness (${HARNESS_NAMES.join(", ")})
   --pair                    Print one 5-minute pairing QR for all started bridges
   --no-pair                 Do not print a pairing QR (default)
   --help                    Show this help
 
-Both harnesses keep their own process, so one agent crashing does not stop the
-other. Each restart reuses the same stable token file.
+Every harness keeps its own process, so one agent crashing does not stop the
+others. Each restart reuses the same stable token file.
 `;
 }
 
 function parseAllBridgesArgs(argv) {
   const options = {
     host: "0.0.0.0",
-    ports: {
-      antigravity: ANTIGRAVITY_PROFILE.defaultPort,
-      claude: CLAUDE_PROFILE.defaultPort,
-    },
+    ports: Object.fromEntries(
+      Object.entries(BRIDGE_PROFILES).map(([id, profile]) => [
+        id,
+        profile.defaultPort,
+      ]),
+    ),
     tokenFile: "",
     cwd: "",
     only: null,
@@ -1084,18 +1312,18 @@ function parseAllBridgesArgs(argv) {
       return value;
     };
 
+    const portMatch = /^--(.+)-port$/.exec(arg);
+    if (portMatch && BRIDGE_PROFILES[portMatch[1]]) {
+      options.ports[portMatch[1]] = Number(next());
+      continue;
+    }
+
     switch (arg) {
       case "--host":
         options.host = next();
         break;
       case "--lan":
         options.host = "0.0.0.0";
-        break;
-      case "--antigravity-port":
-        options.ports.antigravity = Number(next());
-        break;
-      case "--claude-port":
-        options.ports.claude = Number(next());
         break;
       case "--token-file":
         options.tokenFile = next();
@@ -1123,7 +1351,7 @@ function parseAllBridgesArgs(argv) {
   }
 
   if (options.only && !BRIDGE_PROFILES[options.only])
-    throw new Error(`--only must be "antigravity" or "claude".`);
+    throw new Error(`--only must be one of: ${HARNESS_NAMES.join(", ")}.`);
   for (const [id, port] of Object.entries(options.ports)) {
     if (!Number.isInteger(port) || port < 1 || port > 65535)
       throw new Error(`The ${id} port must be between 1 and 65535.`);
@@ -1234,7 +1462,7 @@ export function runAllBridges(argv = process.argv.slice(2)) {
     const command =
       process.env[profile.commandEnv] ||
       process.env[`${profile.envPrefix}_AGENT`] ||
-      profile.defaultCommand;
+      resolveDefaultCommand(profile);
     if (!findExecutable(command)) {
       const message = `${profile.label} bridge skipped: ${command} was not found on PATH. ${profile.installHint}`;
       if (options.only) {
@@ -1368,7 +1596,9 @@ function directHarnessArgv(argv) {
     }
     harness = argv[index + 1];
     if (harness === undefined)
-      throw new Error("--harness requires antigravity, claude, or all.");
+      throw new Error(
+        `--harness requires ${HARNESS_NAMES.join(", ")}, or all.`,
+      );
     index += 1;
   }
   return { harness, rest };
@@ -1383,7 +1613,7 @@ function runDirect(argv) {
   const profile = BRIDGE_PROFILES[harness];
   if (!profile) {
     console.error(
-      `Unknown harness "${harness}". Use "antigravity", "claude", or "all".`,
+      `Unknown harness "${harness}". Use ${HARNESS_NAMES.join(", ")}, or "all".`,
     );
     process.exit(1);
   }

@@ -5389,18 +5389,52 @@ Your output must be:
                 }
             }
 
-            const pendingInput = await repositories.pendingInputRepository.create(
-                {
-                    content: input.content,
-                    conversationId: input.conversationId,
-                    delivery: input.delivery,
-                    metadata: Object.keys(metadata).length > 0 ? metadata : null,
-                },
-            );
+            // Show the waiting prompt on the same frame as the tap, then swap
+            // in the persisted row. Creating it first left the inbox empty for
+            // the duration of the database write on slow devices.
+            const optimisticID = `pending-input:${Crypto.randomUUID()}`;
+            const optimisticCreatedAt = new Date().toISOString();
+            setSnapshot((current) => ({
+                ...current,
+                pendingInputs: [
+                    ...current.pendingInputs,
+                    {
+                        content: input.content,
+                        conversationId: input.conversationId,
+                        createdAt: optimisticCreatedAt,
+                        delivery: input.delivery,
+                        id: optimisticID,
+                        metadata:
+                            Object.keys(metadata).length > 0 ? metadata : null,
+                    },
+                ],
+            }));
+
+            let pendingInput: PendingInput;
+            try {
+                pendingInput =
+                    await repositories.pendingInputRepository.create({
+                        content: input.content,
+                        conversationId: input.conversationId,
+                        delivery: input.delivery,
+                        metadata:
+                            Object.keys(metadata).length > 0 ? metadata : null,
+                    });
+            } catch (error) {
+                setSnapshot((current) => ({
+                    ...current,
+                    pendingInputs: current.pendingInputs.filter(
+                        (item) => item.id !== optimisticID,
+                    ),
+                }));
+                throw error;
+            }
 
             setSnapshot((current) => ({
                 ...current,
-                pendingInputs: [...current.pendingInputs, pendingInput],
+                pendingInputs: current.pendingInputs.map((item) =>
+                    item.id === optimisticID ? pendingInput : item,
+                ),
             }));
 
             return pendingInput;
@@ -5409,20 +5443,43 @@ Your output must be:
     );
 
     const cancelPendingInput = useCallback(async (pendingInputId: string) => {
-        try {
-            await repositoriesRef.current.pendingInputRepository.delete(
-                pendingInputId,
-            );
-        } catch (error) {
-            console.warn("Failed to cancel pending input.", error);
-        }
-
+        // Remove it from the transcript immediately; the delete below is the
+        // durable part. Optimistic rows may not exist in the database yet.
+        const removed =
+            snapshotRef.current.pendingInputs.find(
+                (item) => item.id === pendingInputId,
+            ) ?? null;
         setSnapshot((current) => ({
             ...current,
             pendingInputs: current.pendingInputs.filter(
                 (item) => item.id !== pendingInputId,
             ),
         }));
+
+        try {
+            await repositoriesRef.current.pendingInputRepository.delete(
+                pendingInputId,
+            );
+        } catch (error) {
+            console.warn("Failed to cancel pending input.", error);
+            // The row is still in the inbox; put it back so the user can retry
+            // instead of it silently disappearing from the transcript.
+            if (removed) {
+                setSnapshot((current) =>
+                    current.pendingInputs.some(
+                        (item) => item.id === removed.id,
+                    )
+                        ? current
+                        : {
+                              ...current,
+                              pendingInputs: [
+                                  ...current.pendingInputs,
+                                  removed,
+                              ],
+                          },
+                );
+            }
+        }
     }, []);
 
     const sendMessage = useCallback(async (input: SendMessageInput) => {
@@ -5684,10 +5741,9 @@ Your output must be:
                 snapshotRef.current.settings.notificationSettings.runFinished,
         }).catch(() => { });
 
-        const userSequence = await repositories.messageRepository.getNextSequence(
-            conversation.id,
-        );
-        const assistantSequence = userSequence + 1;
+        // The sequence is read only after the bubble is on screen; it must not
+        // delay the message the user just sent. The persisted value replaces
+        // the optimistic guess before any row is written.
         const timestamp = new Date().toISOString();
         const nextTitle = conversation.title;
 
@@ -5728,6 +5784,12 @@ Your output must be:
         const userMessageId = Crypto.randomUUID();
         const assistantMessageId = Crypto.randomUUID();
         const agentRunId = Crypto.randomUUID();
+        const optimisticUserSequence =
+            (snapshotRef.current.currentConversation?.id === conversation.id
+                ? snapshotRef.current.messages
+                : []
+            ).reduce((max, message) => Math.max(max, message.sequence), 0) + 1;
+        const optimisticAssistantSequence = optimisticUserSequence + 1;
 
         const optimisticUserMessage: StoredMessage = {
             conversationId: conversation.id,
@@ -5737,7 +5799,7 @@ Your output must be:
             id: userMessageId,
             metadata: userMetadata,
             role: "user",
-            sequence: userSequence,
+            sequence: optimisticUserSequence,
             status: "completed",
             updatedAt: timestamp,
         };
@@ -5763,7 +5825,7 @@ Your output must be:
             id: assistantMessageId,
             metadata: optimisticAssistantMetadata,
             role: "assistant",
-            sequence: assistantSequence,
+            sequence: optimisticAssistantSequence,
             status: "streaming",
             updatedAt: timestamp,
         };
@@ -5851,8 +5913,35 @@ Your output must be:
         let userMessage: StoredMessage;
         let assistantMessage: StoredMessage;
         let assistantMetadata: import("@/core/types/app-state").MessageMetadata | null;
+        let userSequence = optimisticUserSequence;
+        let assistantSequence = optimisticAssistantSequence;
 
         try {
+            userSequence = await repositories.messageRepository.getNextSequence(
+                conversation.id,
+            );
+            assistantSequence = userSequence + 1;
+            if (userSequence !== optimisticUserSequence) {
+                // Another writer advanced the sequence while the bubble was
+                // visible. Move the optimistic rows to the persisted slots so
+                // ordering cannot drift once the real rows are written.
+                setSnapshot((current) => ({
+                    ...current,
+                    messages:
+                        current.currentConversation?.id === conversation.id
+                            ? upsertMessages(current.messages, [
+                                  {
+                                      ...optimisticUserMessage,
+                                      sequence: userSequence,
+                                  },
+                                  {
+                                      ...optimisticAssistantMessage,
+                                      sequence: assistantSequence,
+                                  },
+                              ])
+                            : current.messages,
+                }));
+            }
             await ensureConversationPersisted(conversation);
 
             await repositories.conversationRepository.updateMetadata(conversation.id, {

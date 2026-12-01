@@ -71,6 +71,13 @@ import {
   stabilizePresentedMessages,
 } from "@/modules/harnesses/opencode-presentation";
 import {
+  isPendingOptimisticSession,
+  OPENCODE_PENDING_SESSION_PREFIX,
+  optimisticPromptPresentInSnapshot,
+  presentOptimisticOpenCodePrompt,
+  type OptimisticOpenCodePrompt,
+} from "@/modules/harnesses/opencode-optimistic";
+import {
   buildDetachedTranscriptText,
   createOpenCodeConversationAdapter,
   mergeHarnessTranscript,
@@ -151,6 +158,12 @@ function useOpenCodeHarnessController() {
     previousMessageID: string | null;
     submittedAt: number;
   } | null>(null);
+  // Shown immediately when the user taps send. `session.prompt` can take a long
+  // time to accept a turn on a slow harness, and until now the chat stayed empty
+  // for that whole window. This row is presentation-only; it is replaced by the
+  // real snapshot row as soon as OpenCode returns one.
+  const [optimisticPrompt, setOptimisticPrompt] =
+    useState<OptimisticOpenCodePrompt | null>(null);
   const connection = useRef<SavedOpenCodeConnection | null>(null);
   const generation = useRef(0);
   const mutation = useRef(false);
@@ -191,6 +204,13 @@ function useOpenCodeHarnessController() {
     wasRunning.current = false;
     recoveredUserMessageID.current = null;
     setPendingPrompt(null);
+    setOptimisticPrompt((current) => {
+      if (!current) return null;
+      // Keep the row while its send is still creating the session. `sendMessage`
+      // patches in the real id before it sets the new session.
+      if (isPendingOptimisticSession(current.sessionID)) return current;
+      return sessionID && current.sessionID === sessionID ? current : null;
+    });
   }, [sessionID]);
 
   const connect = useCallback(async () => {
@@ -602,9 +622,9 @@ function useOpenCodeHarnessController() {
   // exists, including a rate-limit retry that succeeds.
   const conversationFailure = useMemo(() => {
     if (!snapshot || snapshot.session.id !== sessionID) return null;
-    if (snapshot.running || pendingPrompt) return null;
+    if (snapshot.running || pendingPrompt || optimisticPrompt) return null;
     return openCodeConversationFailure(snapshot.messages);
-  }, [pendingPrompt, sessionID, snapshot]);
+  }, [optimisticPrompt, pendingPrompt, sessionID, snapshot]);
   const conversationError = conversationFailure
     ? openCodeErrorMessage(conversationFailure)
     : null;
@@ -1186,8 +1206,42 @@ function useOpenCodeHarnessController() {
       next,
     );
     presentedMessagesRef.current = stable;
-    return stable;
-  }, [snapshot, sessionID]);
+
+    if (!optimisticPrompt) {
+      return stable;
+    }
+    const matchesCurrentSession = sessionID
+      ? optimisticPrompt.sessionID === sessionID
+      : isPendingOptimisticSession(optimisticPrompt.sessionID);
+    if (!matchesCurrentSession) {
+      return stable;
+    }
+    if (
+      snapshot?.session.id === sessionID &&
+      optimisticPromptPresentInSnapshot(snapshot.messages, optimisticPrompt)
+    ) {
+      return stable;
+    }
+
+    const sequence = (stable.at(-1)?.sequence ?? 0) + 1;
+    return [...stable, presentOptimisticOpenCodePrompt(optimisticPrompt, sequence)];
+  }, [optimisticPrompt, sessionID, snapshot]);
+
+  // Drop the pending row as soon as the real snapshot carries it. Keeping it
+  // until the effect runs would be invisible (the memo above already hides it),
+  // but clearing it keeps later snapshots from comparing against a dead row.
+  useEffect(() => {
+    if (
+      !optimisticPrompt ||
+      optimisticPrompt.sessionID !== sessionID ||
+      snapshot?.session.id !== optimisticPrompt.sessionID
+    ) {
+      return;
+    }
+    if (optimisticPromptPresentInSnapshot(snapshot.messages, optimisticPrompt)) {
+      setOptimisticPrompt(null);
+    }
+  }, [optimisticPrompt, sessionID, snapshot]);
 
   const linkedConversationId = useMemo(() => {
     if (!sessionID || !conversationAdapter) return null;
@@ -1343,29 +1397,84 @@ function useOpenCodeHarnessController() {
   }, [client, status, sharedPhone?.id]);
 
   const sendMessage = async (input: SendMessageInput) => {
-    await mutate(async (api, signal) => {
-      let id = sessionID;
-      if (!id) {
-        const session = await api.session.create(
-          {
-            agent: currentAgentID ?? undefined,
-            location: connection.current?.directory.trim()
-              ? { directory: connection.current.directory.trim() }
-              : undefined,
-            model: selectedModel
-              ? { id: selectedModel.id, providerID: selectedModel.providerID }
-              : undefined,
-          },
-          { signal },
-        );
-        id = session.id;
-        setSessions((old) => [session, ...old]);
-        setSessionID(id);
-        if (connection.current) {
-          connection.current = { ...connection.current, sessionID: id };
-          await saveOpenCodeConnection(connection.current);
+    // Reject before painting a bubble that `mutate` will immediately refuse.
+    // Without this, a second tap during an in-flight mutation would replace the
+    // first optimistic row and then clear it.
+    if (!client || mutation.current) {
+      throw new Error("OpenCode is not ready.");
+    }
+    const provisionalID = `opencode-optimistic:${Crypto.randomUUID()}`;
+    const submittedAt = Date.now();
+    const startPreviousMessageID =
+      sessionID && snapshot?.session.id === sessionID
+        ? (snapshot.messages.at(-1)?.id ?? null)
+        : null;
+    // A first prompt in a new chat has no session id yet, but the bubble must
+    // still appear right away. The placeholder id is swapped for the real one
+    // as soon as `session.create` resolves.
+    let optimistic: OptimisticOpenCodePrompt = {
+      sessionID:
+        sessionID ??
+        `${OPENCODE_PENDING_SESSION_PREFIX}${Crypto.randomUUID()}`,
+      provisionalID,
+      userID: null,
+      previousMessageID: startPreviousMessageID,
+      content: input.content.trim(),
+      createdAt: submittedAt,
+      submittedAt,
+    };
+
+    const putOptimistic = (next: OptimisticOpenCodePrompt) => {
+      optimistic = next;
+      setOptimisticPrompt((current) =>
+        current === null || current.provisionalID === provisionalID
+          ? next
+          : current,
+      );
+    };
+    const patchOptimistic = (
+      patch: Partial<OptimisticOpenCodePrompt>,
+    ) => {
+      putOptimistic({ ...optimistic, ...patch });
+    };
+    const clearOptimistic = () => {
+      setOptimisticPrompt((current) =>
+        current?.provisionalID === provisionalID ? null : current,
+      );
+    };
+
+    // Render the user's bubble before any network work. A slow harness used to
+    // leave the chat empty until `session.prompt` returned and the next
+    // snapshot arrived, which could take many seconds.
+    setOptimisticPrompt(optimistic);
+
+    try {
+      await mutate(async (api, signal) => {
+        let id = sessionID;
+        if (!id) {
+          const session = await api.session.create(
+            {
+              agent: currentAgentID ?? undefined,
+              location: connection.current?.directory.trim()
+                ? { directory: connection.current.directory.trim() }
+                : undefined,
+              model: selectedModel
+                ? { id: selectedModel.id, providerID: selectedModel.providerID }
+                : undefined,
+            },
+            { signal },
+          );
+          id = session.id;
+          // Adopt the real id before the session-id effect runs so the
+          // optimistic row is never mistaken for another chat's pending send.
+          patchOptimistic({ sessionID: id });
+          setSessions((old) => [session, ...old]);
+          setSessionID(id);
+          if (connection.current) {
+            connection.current = { ...connection.current, sessionID: id };
+            await saveOpenCodeConnection(connection.current);
+          }
         }
-      }
       // The harness host cannot read phone paths, so small selected files travel
       // as self-contained data URLs. Large files are written to the harness
       // host's temporary directory and referenced by path, matching OpenCode's
@@ -1430,6 +1539,10 @@ function useOpenCodeHarnessController() {
       if (skipped.length)
         text += `\n\n[Not attached: ${skipped.join(", ")}. The file is missing from the phone workspace.]`;
 
+      // Attachment annotations are appended above, so keep the optimistic row
+      // in sync with the text the host will actually store.
+      patchOptimistic({ content: text.trim() || input.content.trim() });
+
       const previousMessageID =
         snapshot?.session.id === id
           ? (snapshot.messages.at(-1)?.id ?? null)
@@ -1444,6 +1557,7 @@ function useOpenCodeHarnessController() {
         },
         { signal },
       );
+      patchOptimistic({ previousMessageID, userID: prompt.id });
       setPendingPrompt({
         sessionID: id,
         userID: prompt.id,
@@ -1451,7 +1565,13 @@ function useOpenCodeHarnessController() {
         submittedAt: Date.now(),
       });
       setSelectedFileIdsState([]);
-    }, 120000);
+      }, 120000);
+    } catch (error) {
+      // The prompt was never accepted. Put the composer back in charge and
+      // remove the row so the chat does not claim a message that was not sent.
+      clearOptimistic();
+      throw error;
+    }
   };
 
   const permission =
@@ -1557,7 +1677,7 @@ function useOpenCodeHarnessController() {
     pendingToolApproval,
     pendingQuestionnaire,
     mutating,
-    awaitingPrompt: Boolean(pendingPrompt),
+    awaitingPrompt: Boolean(pendingPrompt || optimisticPrompt),
     loading,
     connectPhoneTools,
     phoneToolsError,
@@ -1589,6 +1709,7 @@ function useOpenCodeHarnessController() {
       setSelectedAgentID(null);
       setSelectedFileIdsState([]);
       setPendingPrompt(null);
+      setOptimisticPrompt(null);
       setError(null);
     },
     newChat: async () => {
@@ -1597,11 +1718,13 @@ function useOpenCodeHarnessController() {
       setSelectedAgentID(null);
       setSelectedFileIdsState([]);
       setPendingPrompt(null);
+      setOptimisticPrompt(null);
       setError(null);
       return null;
     },
     stop: async () => {
       setPendingPrompt(null);
+      setOptimisticPrompt(null);
       if (sessionID)
         await mutate(async (api, signal) => {
           await api.session.interrupt({ sessionID }, { signal });

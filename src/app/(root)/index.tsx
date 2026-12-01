@@ -3,6 +3,7 @@ import { File } from "expo-file-system";
 import * as ImagePicker from "expo-image-picker";
 import { TextInputWrapper, type PasteEventPayload } from "expo-paste-input";
 import { useRouter } from "expo-router";
+import { useSQLiteContext } from "expo-sqlite";
 import {
   ArrowDown,
   ArrowUp,
@@ -76,6 +77,7 @@ import { Container } from "@/components/shared/container";
 import { SearchBox } from "@/components/shared/search-box";
 import { Button } from "@/components/ui/button";
 import { WorkspaceThumbnail } from "@/components/ui/workspace-thumbnail";
+import { WorkspaceVideoThumbnail } from "@/components/ui/workspace-video-thumbnail";
 import { ChatErrorBoundary } from "@/components/ui/chat-error-boundary";
 import { ChatMessage } from "@/components/ui/chat-message";
 import {
@@ -121,6 +123,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { VoiceInputBar } from "@/components/ui/voice-input-bar";
 import { CHAT_TEXT_STYLE } from "@/constants/chat-typography";
 import { isFolderPickerCancellation } from "@/core/services/external-folder/external-folder-service";
+import { loadLibraryCatalog } from "@/core/services/library-service";
 import {
   isVideoWorkspaceFile,
   resolveWorkspaceFile,
@@ -164,6 +167,12 @@ import {
   TOOL_MODE_COMMANDS,
 } from "@/modules/tools/tool-modes";
 import { formatFileKindLabel } from "@/modules/files/file-type-label";
+import {
+  filterLibraryFiles,
+  type LibraryCatalog,
+  type LibraryCategory,
+  type LibraryFile,
+} from "@/modules/files/library-catalog";
 import { useSharedContent } from "@/modules/share/use-shared-content";
 import {
   toolApprovalLabel,
@@ -396,6 +405,123 @@ export default function Screen() {
     selectConversation,
     setConversationAgent,
   } = useChat();
+  const sqlite = useSQLiteContext();
+
+  // The chat header's folder button opens a drawer of this chat's own media and
+  // files instead of leaving the chat for the Library tab. The catalog is
+  // reloaded every time the drawer opens so newly generated files show up.
+  const [mediaDrawerOpen, setMediaDrawerOpen] = useState(false);
+  const [mediaQuery, setMediaQuery] = useState("");
+  const [mediaCategory, setMediaCategory] = useState<LibraryCategory>("all");
+  const [mediaCatalog, setMediaCatalog] = useState<LibraryCatalog>({
+    files: [],
+    conversations: [],
+  });
+  const [mediaLoading, setMediaLoading] = useState(false);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+  const [mediaPreviewFile, setMediaPreviewFile] =
+    useState<WorkspaceFile | null>(null);
+  const [mediaImage, setMediaImage] = useState<{
+    alt: string;
+    uri: string;
+  } | null>(null);
+  const [mediaVideo, setMediaVideo] = useState<{
+    displayName: string;
+    localUri: string;
+    mimeType: string;
+  } | null>(null);
+  const mediaConversationId =
+    harness.linkedConversationId ?? currentConversation?.id;
+  // Mirror the newest chat state in a ref so opening the drawer reads live
+  // messages without reloading the catalog on every streamed token.
+  const mediaLive = useRef({
+    conversation: currentConversation,
+    linkedId: harness.linkedConversationId,
+    messages,
+  });
+  mediaLive.current = {
+    conversation: currentConversation,
+    linkedId: harness.linkedConversationId,
+    messages,
+  };
+  const mediaLoadGeneration = useRef(0);
+
+  const loadMediaFiles = useCallback(async () => {
+    const generation = ++mediaLoadGeneration.current;
+    const current = mediaLive.current;
+
+    if (!current.conversation) {
+      return;
+    }
+
+    setMediaLoading(true);
+    setMediaError(null);
+    try {
+      const catalog = await loadLibraryCatalog(sqlite, {
+        conversation: {
+          ...current.conversation,
+          id: current.linkedId ?? current.conversation.id,
+        },
+        messages: current.messages,
+      });
+      if (generation === mediaLoadGeneration.current) {
+        setMediaCatalog(catalog);
+      }
+    } catch (cause) {
+      if (generation === mediaLoadGeneration.current) {
+        setMediaError(
+          cause instanceof Error
+            ? cause.message
+            : "Could not load this chat's files.",
+        );
+      }
+    } finally {
+      if (generation === mediaLoadGeneration.current) {
+        setMediaLoading(false);
+      }
+    }
+  }, [sqlite]);
+
+  useEffect(() => {
+    if (!mediaDrawerOpen) {
+      return;
+    }
+
+    setMediaQuery("");
+    void loadMediaFiles();
+  }, [mediaDrawerOpen, loadMediaFiles]);
+
+  const mediaFiles = useMemo(
+    () =>
+      mediaConversationId
+        ? filterLibraryFiles(mediaCatalog, {
+            query: mediaQuery,
+            category: mediaCategory,
+            conversationId: mediaConversationId,
+            showIntermediate: true,
+          })
+        : [],
+    [mediaCatalog, mediaCategory, mediaConversationId, mediaQuery],
+  );
+
+  const openMediaFile = useCallback((file: LibraryFile) => {
+    if (isVideoWorkspaceFile(file)) {
+      setMediaVideo({
+        displayName: file.displayName,
+        localUri: file.uri,
+        mimeType: file.mimeType ?? "video/mp4",
+      });
+      return;
+    }
+
+    if (getFilePreviewKind(file) === "image") {
+      setMediaImage({ alt: file.displayName, uri: file.uri });
+      return;
+    }
+
+    setMediaPreviewFile(file);
+  }, []);
+
   const currentConversationBusy =
     currentConversationRunStatus === "queued" ||
     currentConversationRunStatus === "running" ||
@@ -657,15 +783,9 @@ export default function Screen() {
               {currentConversation ? (
                 <Button
                   accessibilityLabel="Chat media and files"
-                  onPress={() =>
-                    router.push({
-                      pathname: "/library",
-                      params: {
-                        conversationId:
-                          harness.linkedConversationId ?? currentConversation.id,
-                      },
-                    })
-                  }
+                  onPress={() => {
+                    setMediaDrawerOpen(true);
+                  }}
                   size="icon"
                   variant="ghost"
                 >
@@ -1137,6 +1257,163 @@ export default function Screen() {
           </Drawer>
 
           <Drawer
+            onOpenChange={setMediaDrawerOpen}
+            open={mediaDrawerOpen}
+          >
+            <DrawerContent showCloseButton showHandle>
+              <View className="min-h-0 flex-1 gap-sp-3 pb-sp-4">
+                <SearchBox
+                  accessibilityLabel="Search this chat's media and files"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  onChangeText={setMediaQuery}
+                  placeholder="Search files"
+                  value={mediaQuery}
+                />
+
+                <View>
+                  <ScrollView
+                    contentContainerStyle={{ gap: 8 }}
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                  >
+                    {MEDIA_CATEGORIES.map((item) => {
+                      const active = mediaCategory === item.id;
+
+                      return (
+                        <Pressable
+                          key={item.id}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: active }}
+                          className={cn(
+                            "items-center rounded-ui border px-sp-3 py-sp-1",
+                            active
+                              ? "border-foreground bg-secondary dark:border-foreground-dark dark:bg-secondary-dark"
+                              : "border-border bg-card dark:border-border-dark dark:bg-card-dark",
+                          )}
+                          onPress={() => {
+                            setMediaCategory(item.id);
+                          }}
+                          style={({ pressed }) =>
+                            pressed ? { opacity: 0.82 } : null
+                          }
+                        >
+                          <Text
+                            className={cn(
+                              "font-sans text-sm font-medium",
+                              active
+                                ? "text-foreground dark:text-foreground-dark"
+                                : "text-muted-foreground dark:text-muted-foreground-dark",
+                            )}
+                          >
+                            {item.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                </View>
+
+                {mediaLoading ? (
+                  <View className="flex-1 items-center justify-center">
+                    <ActivityIndicator color={theme.textSecondary} />
+                  </View>
+                ) : mediaError ? (
+                  <View className="gap-sp-3">
+                    <Text
+                      accessibilityRole="alert"
+                      className="font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark"
+                    >
+                      {mediaError}
+                    </Text>
+                    <Button
+                      onPress={() => {
+                        void loadMediaFiles();
+                      }}
+                      variant="secondary"
+                    >
+                      Retry
+                    </Button>
+                  </View>
+                ) : mediaFiles.length === 0 ? (
+                  <Text className="font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark">
+                    {mediaQuery.trim()
+                      ? `No files match “${mediaQuery.trim()}”.`
+                      : "No media or files in this chat yet."}
+                  </Text>
+                ) : (
+                  <View className="min-h-0 flex-1 overflow-hidden rounded-card border border-border bg-card dark:border-border-dark dark:bg-card-dark">
+                    <FlatList
+                      data={mediaFiles}
+                      keyExtractor={(file) => file.id}
+                      ItemSeparatorComponent={Separator}
+                      keyboardShouldPersistTaps="handled"
+                      renderItem={({ item: file }) => (
+                        <Pressable
+                          accessibilityHint="Opens the file"
+                          accessibilityLabel={file.displayName}
+                          accessibilityRole="button"
+                          className="flex-row items-center gap-sp-3 px-sp-4 py-sp-3"
+                          onPress={() => {
+                            openMediaFile(file);
+                          }}
+                          style={({ pressed }) =>
+                            pressed ? { opacity: 0.72 } : null
+                          }
+                        >
+                          <View className="h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-card bg-secondary dark:bg-secondary-dark">
+                            {file.mimeType?.startsWith("image/") ? (
+                              <WorkspaceThumbnail
+                                size={48}
+                                uri={file.uri}
+                                style={{
+                                  borderRadius: 10,
+                                  height: 48,
+                                  width: 48,
+                                }}
+                              />
+                            ) : isVideoWorkspaceFile(file) ? (
+                              <WorkspaceVideoThumbnail
+                                size={48}
+                                updatedAt={file.updatedAt}
+                                uri={file.uri}
+                              />
+                            ) : (
+                              <FileRowIcon
+                                color={theme.text}
+                                file={file}
+                                size={20}
+                              />
+                            )}
+                          </View>
+                          <View className="min-w-0 flex-1 gap-1">
+                            <Text
+                              className="font-sans text-base text-foreground dark:text-foreground-dark"
+                              numberOfLines={1}
+                            >
+                              {file.displayName}
+                            </Text>
+                            <Text className="font-sans text-xs text-muted-foreground dark:text-muted-foreground-dark">
+                              {[
+                                formatFileKindLabel(file),
+                                typeof file.size === "number"
+                                  ? formatMediaBytes(file.size)
+                                  : null,
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </Text>
+                          </View>
+                        </Pressable>
+                      )}
+                    />
+                  </View>
+                )}
+              </View>
+            </DrawerContent>
+          </Drawer>
+
+          <Drawer
             onOpenChange={(open) => {
               setSavePromptOpen(open);
               if (!open) setSavePromptError(null);
@@ -1193,10 +1470,48 @@ export default function Screen() {
               </DrawerFooter>
             </DrawerContent>
           </Drawer>
+
+          <FilePreviewDialog
+            file={mediaPreviewFile}
+            onDismiss={() => setMediaPreviewFile(null)}
+          />
+          <ImagePreviewDrawer
+            onDismiss={() => setMediaImage(null)}
+            target={mediaImage}
+          />
+          <VideoPlayerDialog
+            onDismiss={() => setMediaVideo(null)}
+            video={mediaVideo}
+          />
         </Container>
       </Animated.View>
     </ChatErrorBoundary>
   );
+}
+
+/** Compact size label for the chat media drawer's file rows. */
+const MEDIA_CATEGORIES: { id: LibraryCategory; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "images", label: "Images" },
+  { id: "videos", label: "Videos" },
+  { id: "docs", label: "Docs" },
+  { id: "others", label: "Others" },
+];
+
+function formatMediaBytes(bytes: number) {
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+
+  if (bytes < 1024 ** 2) {
+    return `${(bytes / 1024).toFixed(0)} KB`;
+  }
+
+  if (bytes < 1024 ** 3) {
+    return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  }
+
+  return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 }
 
 /**

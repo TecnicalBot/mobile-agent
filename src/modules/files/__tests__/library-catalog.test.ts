@@ -131,18 +131,26 @@ describe("library catalog", () => {
     ]);
   });
 
-  it("filters media categories by mime type", () => {
+  it("filters image, video, document, and other categories", () => {
     const catalog = createLibraryCatalog([
       file("photo"),
       file("clip", { displayName: "clip.mp4", mimeType: "video/mp4" }),
       file("doc", { displayName: "notes.txt", mimeType: "text/plain" }),
+      file("song", { displayName: "song.mp3", mimeType: "audio/mpeg" }),
+      file("archive", { displayName: "bundle.zip", mimeType: "application/zip" }),
     ], [chat]);
     const result = catalog.finish();
     const options = { query: "", conversationId: undefined, showIntermediate: false };
 
+    expect(filterLibraryFiles(result, { ...options, category: "images" }).map((entry) => entry.id))
+      .toEqual(["photo"]);
     expect(filterLibraryFiles(result, { ...options, category: "videos" }).map((entry) => entry.id))
       .toEqual(["clip"]);
     expect(filterLibraryFiles(result, { ...options, category: "docs" }).map((entry) => entry.id))
       .toEqual(["doc"]);
+    expect(filterLibraryFiles(result, { ...options, category: "others" }).map((entry) => entry.id).sort())
+      .toEqual(["archive", "song"]);
+    expect(filterLibraryFiles(result, { ...options, category: "all" }).map((entry) => entry.id).sort())
+      .toEqual(["archive", "clip", "doc", "photo", "song"]);
   });
 });

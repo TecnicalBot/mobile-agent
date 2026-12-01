@@ -10,8 +10,45 @@ export type LibraryFile = WorkspaceFile & {
 export type LibraryConversation = Pick<Conversation, "id" | "title" | "updatedAt">;
 export type LibraryCatalog = { files: LibraryFile[]; conversations: LibraryConversation[] };
 export type LibraryMessage = Pick<StoredMessage, "conversationId" | "content" | "metadata" | "createdAt">;
-export type LibraryCategory = "all" | "images" | "videos" | "audio" | "docs";
+export type LibraryCategory = "all" | "images" | "videos" | "docs" | "others";
 export const UNASSIGNED_LIBRARY_ID = "__unassigned__";
+
+const VIDEO_EXTENSIONS = new Set([
+  "3gp", "avi", "m4v", "mkv", "mov", "mp4", "mpeg", "mpg", "ogv", "webm",
+]);
+const DOCUMENT_EXTENSIONS = new Set([
+  "doc", "docx", "epub", "odp", "ods", "odt", "pdf", "ppt", "pptx", "rtf",
+  "xls", "xlsx",
+]);
+const TEXT_EXTENSIONS = new Set([
+  "c", "cpp", "css", "csv", "go", "h", "hpp", "htm", "html", "ini", "java",
+  "js", "json", "jsx", "kt", "log", "markdown", "md", "py", "rb", "rs", "sh",
+  "sql", "srt", "swift", "toml", "ts", "tsv", "tsx", "txt", "vtt", "xml",
+  "yaml", "yml",
+]);
+const DOCUMENT_MIME_PATTERN = /(pdf|word|document|sheet|presentation|excel|powerpoint|opendocument|rtf)/;
+
+/**
+ * Pure classification shared by the library filters. It intentionally mirrors
+ * the text/document/video predicates used by the file UI without importing the
+ * workspace service, which pulls React Native into unit tests.
+ */
+function libraryFileKind(file: WorkspaceFile) {
+  const mime = (file.mimeType ?? "").toLowerCase();
+  const extension = file.displayName.split(".").pop()?.toLowerCase() ?? "";
+
+  if (mime.startsWith("image/")) return "images";
+  if (mime.startsWith("video/") || VIDEO_EXTENSIONS.has(extension)) return "videos";
+  if (
+    mime.startsWith("text/") ||
+    TEXT_EXTENSIONS.has(extension) ||
+    DOCUMENT_EXTENSIONS.has(extension) ||
+    DOCUMENT_MIME_PATTERN.test(mime)
+  ) {
+    return "docs";
+  }
+  return "others";
+}
 
 /** Incremental so loading a large library never retains every chat transcript. */
 export function createLibraryCatalog(
@@ -140,11 +177,13 @@ export function filterLibraryFiles(
     } else if (options.conversationId && !file.conversationIds.includes(options.conversationId)) {
       return false;
     }
-    const mime = file.mimeType ?? "";
-    if (options.category === "images" && !mime.startsWith("image/")) return false;
-    if (options.category === "videos" && !mime.startsWith("video/")) return false;
-    if (options.category === "audio" && !mime.startsWith("audio/")) return false;
-    if (options.category === "docs" && /^(image|video|audio)\//.test(mime)) return false;
+    if (options.category !== "all") {
+      const kind = libraryFileKind(file);
+      if (options.category === "images" && kind !== "images") return false;
+      if (options.category === "videos" && kind !== "videos") return false;
+      if (options.category === "docs" && kind !== "docs") return false;
+      if (options.category === "others" && kind !== "others") return false;
+    }
     return !query || [file.displayName, file.originalName, ...file.conversationIds.map((id) => titles.get(id))]
       .filter(Boolean).join(" ").toLocaleLowerCase().includes(query);
   });

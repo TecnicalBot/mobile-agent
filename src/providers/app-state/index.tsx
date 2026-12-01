@@ -971,6 +971,10 @@ export function AppStateProvider({ children }: AppStateProviderProps) {
     const appStateRef = useRef(AppState.currentState);
     const legacyProviderSecretCleanedRef = useRef(false);
     const hydrationGenerationRef = useRef(0);
+    // Track approval edits so a hydrate that started before a change cannot
+    // restore the stale row on app resume.
+    const approvalModesRevisionRef = useRef(0);
+    const approvedToolsRevisionRef = useRef(0);
     // Bumped whenever the user opens or creates a chat. A hydrate that started
     // before the switch must not publish the conversation it captured earlier.
     const conversationSelectionRevisionRef = useRef(0);
@@ -1426,6 +1430,8 @@ export function AppStateProvider({ children }: AppStateProviderProps) {
     const hydrate = useCallback(async () => {
         const fileSelectionRevision = fileSelectionRevisionRef.current;
         const selectionRevision = conversationSelectionRevisionRef.current;
+        const approvalModesRevision = approvalModesRevisionRef.current;
+        const approvedToolsRevision = approvedToolsRevisionRef.current;
         const hydrationGeneration = ++hydrationGenerationRef.current;
         setHydrating(true);
         setError(null);
@@ -1790,12 +1796,26 @@ export function AppStateProvider({ children }: AppStateProviderProps) {
                                 selectionRevision,
                         },
                     );
+                // The DB row was read before a possible approval change landed.
+                // Keep the newer in-memory value rather than reverting to "ask"
+                // when the app comes back from the background.
+                const approvalSafeSnapshot = {
+                    ...selectionSafeSnapshot,
+                    conversationApprovalModes:
+                        approvalModesRevisionRef.current === approvalModesRevision
+                            ? selectionSafeSnapshot.conversationApprovalModes
+                            : current.conversationApprovalModes,
+                    conversationApprovedTools:
+                        approvedToolsRevisionRef.current === approvedToolsRevision
+                            ? selectionSafeSnapshot.conversationApprovedTools
+                            : current.conversationApprovedTools,
+                };
                 const hasLocallyOwnedRuns = current.agentRuns.some((run) =>
                     runRegistryRef.current.owns(run.id),
                 );
                 const reconciledSnapshot = hasLocallyOwnedRuns
                     ? {
-                        ...selectionSafeSnapshot,
+                        ...approvalSafeSnapshot,
                         agentRuns: current.agentRuns.reduce(
                             (runs, run) =>
                                 runRegistryRef.current.owns(run.id)
@@ -1821,7 +1841,7 @@ export function AppStateProvider({ children }: AppStateProviderProps) {
                             ];
                         })(),
                     }
-                    : selectionSafeSnapshot;
+                    : approvalSafeSnapshot;
                 const attachmentSafeSnapshot = reconcileHydratedAttachments(
                     reconciledSnapshot,
                     current,
@@ -3973,6 +3993,7 @@ Your output must be:
                 [conversationId]: mode,
             };
 
+            approvalModesRevisionRef.current += 1;
             setSnapshot((current) => ({ ...current, conversationApprovalModes }));
             snapshotRef.current = {
                 ...snapshotRef.current,
@@ -4005,6 +4026,7 @@ Your output must be:
                 [conversationId]: [...existing, toolName],
             };
 
+            approvedToolsRevisionRef.current += 1;
             setSnapshot((current) => ({ ...current, conversationApprovedTools }));
             snapshotRef.current = {
                 ...snapshotRef.current,
@@ -4014,10 +4036,7 @@ Your output must be:
             repositoriesRef.current.configRepository
                 .setApprovedToolsByConversation(conversationApprovedTools)
                 .catch((error) => {
-                    console.error(
-                        "Failed to persist approved tools",
-                        error,
-                    );
+                    console.error("Failed to persist approved tools", error);
                 });
         },
         [],
@@ -5040,6 +5059,16 @@ Your output must be:
                           [input.conversation.id]: input.approvedToolNames,
                       }
                     : snapshotRef.current.conversationApprovedTools;
+
+            // These lists also reach the DB from the subagent run, so count the
+            // change as a local revision; a hydrate that began earlier must not
+            // publish the pre-subagent row afterwards.
+            if (input.approvalMode) {
+                approvalModesRevisionRef.current += 1;
+            }
+            if (input.approvedToolNames && input.approvedToolNames.length > 0) {
+                approvedToolsRevisionRef.current += 1;
+            }
 
             // Keep the ref in sync before the child run starts: the approval
             // check reads it directly and React's state update is async.
@@ -6244,38 +6273,7 @@ Your output must be:
             approvePendingToolApprovalForChat: () => {
                 if (pendingToolApproval) {
                     const { conversationId, toolName } = pendingToolApproval;
-                    const existing =
-                        snapshotRef.current.conversationApprovedTools?.[
-                            conversationId
-                        ] ?? [];
-
-                    if (!existing.includes(toolName)) {
-                        const conversationApprovedTools = {
-                            ...snapshotRef.current.conversationApprovedTools,
-                            [conversationId]: [...existing, toolName],
-                        };
-
-                        setSnapshot((current) => ({
-                            ...current,
-                            conversationApprovedTools,
-                        }));
-                        snapshotRef.current = {
-                            ...snapshotRef.current,
-                            conversationApprovedTools,
-                        };
-
-                        repositoriesRef.current.configRepository
-                            .setApprovedToolsByConversation(
-                                conversationApprovedTools,
-                            )
-                            .catch((error) => {
-                                console.error(
-                                    "Failed to persist approved tools",
-                                    error,
-                                );
-                            });
-                    }
-
+                    approveToolForChat(conversationId, toolName);
                     resolvePendingToolApproval(pendingToolApproval, "approve");
                 }
             },

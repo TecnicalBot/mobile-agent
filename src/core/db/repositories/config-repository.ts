@@ -11,7 +11,34 @@ import type {
   ConfigRepository,
 } from "@/core/db/repositories/types";
 
-export function createConfigRepository(db: AppDatabase): ConfigRepository {
+const UPSERT_APP_SETTING =
+  "INSERT INTO app_settings (key, value) VALUES (?, ?) " +
+  "ON CONFLICT(key) DO UPDATE SET value = excluded.value";
+
+/** The slice of an `expo-sqlite` handle needed for a commit-before-return write. */
+type SyncSettingWriter = {
+  runSync(source: string, ...params: unknown[]): unknown;
+};
+
+export function createConfigRepository(
+  db: AppDatabase,
+  sqliteDb?: SyncSettingWriter,
+): ConfigRepository {
+  // Approval choices must survive the app being closed right after a tap.
+  // expo-sqlite's sync path commits before the handler returns, unlike a
+  // fire-and-forget drizzle write that can still be queued when the process
+  // is killed. Fall back to the async write when no raw handle is available.
+  const writeApprovalSettingSync = (key: string, value: string) => {
+    if (!sqliteDb) return false;
+    try {
+      sqliteDb.runSync(UPSERT_APP_SETTING, key, value);
+      return true;
+    } catch (error) {
+      console.warn(`Could not write ${key} synchronously.`, error);
+      return false;
+    }
+  };
+
   return {
     async createProvider(input) {
       const timestamp = nowIso();
@@ -146,10 +173,13 @@ export function createConfigRepository(db: AppDatabase): ConfigRepository {
       }
     },
     async setApprovedToolsByConversation(modes: Record<string, string[]>) {
-      await this.setSetting(
-        "conversation_approved_tools_json",
-        JSON.stringify(modes),
-      );
+      const value = JSON.stringify(modes);
+      if (
+        writeApprovalSettingSync("conversation_approved_tools_json", value)
+      ) {
+        return;
+      }
+      await this.setSetting("conversation_approved_tools_json", value);
     },
     async getConversationApprovalModes() {
       const rows = await db.select().from(appSettings);
@@ -271,13 +301,12 @@ export function createConfigRepository(db: AppDatabase): ConfigRepository {
     async setThemeMode(mode) {
       await this.setSetting("theme_mode", mode);
     },
-    async setConversationApprovalModes(
-      modes: Record<string, "ask" | "auto">,
-    ) {
-      await this.setSetting(
-        "conversation_approval_modes_json",
-        JSON.stringify(modes),
-      );
+    async setConversationApprovalModes(modes: Record<string, "ask" | "auto">) {
+      const value = JSON.stringify(modes);
+      if (writeApprovalSettingSync("conversation_approval_modes_json", value)) {
+        return;
+      }
+      await this.setSetting("conversation_approval_modes_json", value);
     },
     async setNotificationSettings(input) {
       const settings = await this.getSettings();

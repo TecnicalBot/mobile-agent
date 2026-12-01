@@ -24,7 +24,7 @@ export function createRepositories(sqliteDb: SQLiteDatabase): Repositories {
   return {
     agentRepository: createAgentRepository(db),
     agentRunRepository: createAgentRunRepository(db),
-    configRepository: createConfigRepository(db),
+    configRepository: createConfigRepository(db, sqliteDb),
     conversationRepository: createConversationRepository(db),
     memoryStore: createFileMemoryStore(db),
     mcpServerRepository: createMcpServerRepository(db),

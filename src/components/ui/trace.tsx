@@ -315,6 +315,8 @@ export type TraceCollapsibleTriggerProps = ComponentPropsWithoutRef<
   children?: ReactNode;
   /** Chevron tint; defaults to the secondary text color. */
   chevronColor?: string;
+  /** Show the chevron after the row. Defaults to true. */
+  showChevron?: boolean;
   className?: string;
 };
 
@@ -326,7 +328,7 @@ export const TraceCollapsibleTrigger = forwardRef<
   ComponentRef<typeof Pressable>,
   TraceCollapsibleTriggerProps
 >(function TraceCollapsibleTriggerImpl(
-  { chevronColor, children, className, ...props },
+  { chevronColor, children, className, showChevron = true, ...props },
   ref,
 ) {
   const theme = useTheme();
@@ -345,10 +347,12 @@ export const TraceCollapsibleTrigger = forwardRef<
       {...props}
     >
       {children}
-      <CollapsibleChevron
-        color={chevronColor ?? theme.textSecondary}
-        expanded={expanded}
-      />
+      {showChevron ? (
+        <CollapsibleChevron
+          color={chevronColor ?? theme.textSecondary}
+          expanded={expanded}
+        />
+      ) : null}
     </Pressable>
   );
 });

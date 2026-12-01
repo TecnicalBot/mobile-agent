@@ -1,13 +1,21 @@
 import { useFocusEffect, useRouter } from "expo-router";
-import { AppWindow, ChevronLeft, RefreshCw, Sparkles } from "lucide-react-native";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Pressable, Text, View } from "react-native";
+import { ChevronLeft, Pin, PinOff, Trash2 } from "lucide-react-native";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
+import { ActivityIndicator, Alert, Pressable, Text, View } from "react-native";
 
 import { Container } from "@/components/shared/container";
+import { SearchBox } from "@/components/shared/search-box";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Separator } from "@/components/ui/separator";
 import { getWorkspaceDirectory } from "@/core/services/workspace-file-service";
-import { cn } from "@/core/utils";
 import { useTheme } from "@/hooks/use-theme";
 import {
   deleteApp,
@@ -30,7 +38,9 @@ export default function AppsScreen() {
   const theme = useTheme();
   const [apps, setApps] = useState<InstalledApp[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [pinningId, setPinningId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const refresh = useCallback(() => {
     try {
@@ -53,14 +63,23 @@ export default function AppsScreen() {
 
   useEffect(() => subscribeToAppChanges(refresh), [refresh]);
 
+  const filteredApps = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+
+    if (!needle) return apps;
+
+    return apps.filter((app) =>
+      [app.name, app.description ?? "", app.id].some((value) =>
+        value.toLowerCase().includes(needle),
+      ),
+    );
+  }, [apps, query]);
+
   const openApp = useCallback(
     async (app: InstalledApp) => {
       if (isLocalAppsSupported) {
         try {
-          const opened = await launchApp(
-            app.id,
-            getWorkspaceDirectory().uri,
-          );
+          const opened = await launchApp(app.id, getWorkspaceDirectory().uri);
           if (opened) return;
         } catch {
           // Fall through to the in-app viewer.
@@ -72,22 +91,17 @@ export default function AppsScreen() {
     [router],
   );
 
-  const pinApp = useCallback(
+  const togglePin = useCallback(
     async (app: InstalledApp) => {
-      if (app.pinned) {
-        setBusyId(app.id);
-        try {
+      setPinningId(app.id);
+      try {
+        if (app.pinned) {
           await removeAppShortcut(app.id);
           setAppPinned(app.id, false);
           refresh();
-        } finally {
-          setBusyId(null);
+          return;
         }
-        return;
-      }
 
-      setBusyId(app.id);
-      try {
         if (!(await isAppShortcutSupported())) {
           Alert.alert(
             "Home screen not supported",
@@ -112,7 +126,7 @@ export default function AppsScreen() {
         setAppPinned(app.id, true);
         refresh();
       } finally {
-        setBusyId(null);
+        setPinningId(null);
       }
     },
     [refresh],
@@ -129,7 +143,7 @@ export default function AppsScreen() {
             style: "destructive",
             text: "Uninstall",
             onPress: () => {
-              setBusyId(app.id);
+              setDeletingId(app.id);
               void (async () => {
                 try {
                   deleteApp(app.id);
@@ -143,7 +157,7 @@ export default function AppsScreen() {
                       : "Unknown error",
                   );
                 } finally {
-                  setBusyId(null);
+                  setDeletingId(null);
                 }
               })();
             },
@@ -154,37 +168,18 @@ export default function AppsScreen() {
     [refresh],
   );
 
-  const showActions = useCallback(
-    (app: InstalledApp) => {
-      Alert.alert(app.name, app.description ?? undefined, [
-        {
-          text: "Preview inside Mobile Agent",
-          onPress: () => router.push(`/apps/${app.id}` as never),
-        },
-        {
-          text: app.pinned ? "Remove from home screen" : "Add to home screen",
-          onPress: () => void pinApp(app),
-        },
-        {
-          style: "destructive",
-          text: "Uninstall",
-          onPress: () => uninstall(app),
-        },
-      ]);
-    },
-    [pinApp, router, uninstall],
-  );
-
   return (
-    <Container
-      scroll
-      contentClassName="gap-sp-4 py-sp-4"
-      includeBottomTabInset={false}
-    >
+    <Container contentClassName="gap-sp-4 py-sp-4" includeBottomTabInset={false}>
       <View className="flex-row items-center gap-sp-2">
         <Button
           leftIcon={<ChevronLeft color={theme.text} size={16} />}
-          onPress={() => router.back()}
+          onPress={() => {
+            if (router.canGoBack()) {
+              router.back();
+            } else {
+              router.dismissTo("/");
+            }
+          }}
           size="icon-xs"
           variant="ghost"
         />
@@ -192,157 +187,180 @@ export default function AppsScreen() {
           <Text className="font-sans text-xl font-semibold text-foreground dark:text-foreground-dark">
             Apps
           </Text>
-          <Text className="font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark">
-            {apps.length === 0
-              ? "Built by the agent, installed on this phone"
-              : `${apps.length} installed · tap to open, hold for options`}
-          </Text>
+          {apps.length > 0 ? (
+            <Text className="font-sans text-xs text-muted-foreground dark:text-muted-foreground-dark">
+              {apps.length} {apps.length === 1 ? "app" : "apps"} installed
+            </Text>
+          ) : null}
         </View>
-        <Button
-          leftIcon={<RefreshCw color={theme.text} size={16} />}
-          onPress={refresh}
-          size="icon-xs"
-          variant="ghost"
-        />
       </View>
 
+      <SearchBox
+        accessibilityLabel="Search apps"
+        autoCapitalize="none"
+        autoCorrect={false}
+        onChangeText={setQuery}
+        placeholder="Search apps"
+        value={query}
+      />
+
       {error ? (
-        <Card className="border-destructive p-sp-4">
-          <Text className="font-sans text-sm text-destructive">{error}</Text>
-        </Card>
-      ) : null}
-
-      {apps.length === 0 ? (
-        <Card className="items-center gap-sp-3 px-sp-5 py-sp-6">
-          <View
-            className="h-14 w-14 items-center justify-center rounded-2xl"
-            style={{ backgroundColor: theme.backgroundElement }}
+        <View className="gap-sp-3">
+          <Text
+            accessibilityRole="alert"
+            className="font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark"
           >
-            <AppWindow color={theme.textSecondary} size={26} />
-          </View>
-          <View className="items-center gap-sp-1">
-            <Text className="text-center font-sans text-base font-medium text-foreground dark:text-foreground-dark">
-              No apps installed yet
-            </Text>
-            <Text className="text-center font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark">
-              Ask the agent to build one. It writes a small web app that runs
-              offline, keeps its own data, and can be pinned to your home screen.
-            </Text>
-          </View>
-          <View
-            className="w-full gap-sp-1 rounded-ui p-sp-3"
-            style={{ backgroundColor: theme.backgroundElement }}
-          >
-            <View className="flex-row items-center gap-sp-2">
-              <Sparkles color={theme.textSecondary} size={14} />
-              <Text className="font-sans text-xs font-medium text-muted-foreground dark:text-muted-foreground-dark">
-                Try asking
-              </Text>
-            </View>
-            <Text className="font-sans text-sm text-foreground dark:text-foreground-dark">
-              “Build me a workout tracker app with local storage and a weekly
-              streak.”
-            </Text>
-          </View>
-          <Button
-            onPress={() => {
-              router.dismissTo("/");
-            }}
-            size="sm"
-            variant="outline"
-          >
-            Back to chat
+            {error}
+          </Text>
+          <Button onPress={refresh} variant="secondary">
+            Retry
           </Button>
-        </Card>
-      ) : (
-        <View className="flex-row flex-wrap justify-between gap-y-sp-3">
-          {apps.map((app) => (
-            <AppCard
-              app={app}
-              busy={busyId === app.id}
-              key={app.id}
-              onLongPress={() => showActions(app)}
-              onPress={() => void openApp(app)}
-            />
-          ))}
         </View>
-      )}
-
-      {apps.length > 0 ? (
-        <Card className="gap-sp-1 p-sp-4">
-          <Text className="font-sans text-sm font-medium text-foreground dark:text-foreground-dark">
-            How installs work
-          </Text>
-          <Text className="font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark">
-            Tapping an app opens it in its own window, like a normal mobile app.
-            Hold an app and choose “Add to home screen” to pin a launcher icon
-            that opens it directly — no store, no server, no APK.
-          </Text>
+      ) : apps.length === 0 ? (
+        <Text className="font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark">
+          No apps yet. Ask the agent in chat to build one — a tracker, calculator
+          or small game. It runs offline, keeps its own data, and can be pinned
+          to your home screen.
+        </Text>
+      ) : filteredApps.length === 0 ? (
+        <Text className="font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark">
+          No apps match “{query.trim()}”.
+        </Text>
+      ) : (
+        <Card className="overflow-hidden">
+          {filteredApps.map((app, index) => (
+            <Fragment key={app.id}>
+              {index > 0 ? <Separator /> : null}
+              <AppRow
+                app={app}
+                deleting={deletingId === app.id}
+                onOpen={() => {
+                  void openApp(app);
+                }}
+                onTogglePin={() => {
+                  void togglePin(app);
+                }}
+                onUninstall={() => uninstall(app)}
+                pinning={pinningId === app.id}
+              />
+            </Fragment>
+          ))}
         </Card>
-      ) : null}
+      )}
     </Container>
   );
 }
 
-function AppCard({
+function AppRow({
   app,
-  busy,
-  onLongPress,
-  onPress,
+  deleting,
+  onOpen,
+  onTogglePin,
+  onUninstall,
+  pinning,
 }: {
   app: InstalledApp;
-  busy: boolean;
-  onLongPress: () => void;
-  onPress: () => void;
+  deleting: boolean;
+  onOpen: () => void;
+  onTogglePin: () => void;
+  onUninstall: () => void;
+  pinning: boolean;
 }) {
-  // Android can fire onPress right after onLongPress; ignore that release so
-  // opening the action sheet does not also navigate into the app.
-  const longPressAt = useRef(0);
+  const theme = useTheme();
+  const subtitle = [
+    app.description?.trim() || `Version ${app.version}`,
+    app.pinned ? "On home screen" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
-    <Pressable
-      className={cn("overflow-hidden", busy && "opacity-50")}
-      disabled={busy}
-      onLongPress={() => {
-        longPressAt.current = Date.now();
-        onLongPress();
-      }}
-      onPress={() => {
-        if (Date.now() - longPressAt.current < 800) return;
-        onPress();
-      }}
-      style={({ pressed }) => [
-        { width: "48%" },
-        pressed ? { opacity: 0.82 } : null,
-      ]}
-    >
-      <Card className="overflow-hidden">
+    <View className="flex-row items-center gap-sp-3 px-sp-4 py-sp-3">
+      <Pressable
+        accessibilityHint="Opens the app in its own window"
+        accessibilityLabel={app.name}
+        accessibilityRole="button"
+        className="min-w-0 flex-1 flex-row items-center gap-sp-3"
+        disabled={deleting || pinning}
+        onPress={onOpen}
+        style={({ pressed }) => (pressed ? { opacity: 0.72 } : null)}
+      >
         <View
-          className="h-24 items-center justify-center"
+          className="h-12 w-12 shrink-0 items-center justify-center rounded-card"
           style={{ backgroundColor: app.themeColor }}
         >
-          <Text style={{ fontSize: 38 }}>{app.icon}</Text>
+          <Text style={{ fontSize: 24 }}>{app.icon}</Text>
         </View>
-        <View className="gap-sp-1 p-sp-3">
+        <View className="min-w-0 flex-1 gap-1">
           <Text
-            className="font-sans text-sm font-medium text-foreground dark:text-foreground-dark"
+            className="font-sans text-base text-foreground dark:text-foreground-dark"
             numberOfLines={1}
           >
             {app.name}
           </Text>
           <Text
             className="font-sans text-xs text-muted-foreground dark:text-muted-foreground-dark"
-            numberOfLines={2}
+            numberOfLines={1}
           >
-            {app.description ?? `v${app.version}`}
+            {subtitle}
           </Text>
-          {app.pinned ? (
-            <Text className="font-sans text-[10px] uppercase tracking-wide text-muted-foreground dark:text-muted-foreground-dark">
-              On home screen
-            </Text>
-          ) : null}
         </View>
-      </Card>
+      </Pressable>
+      <RowAction
+        accessibilityLabel={
+          app.pinned
+            ? `Remove ${app.name} from the home screen`
+            : `Add ${app.name} to the home screen`
+        }
+        busy={pinning}
+        icon={
+          app.pinned ? (
+            <PinOff color={theme.textSecondary} size={18} />
+          ) : (
+            <Pin color={theme.textSecondary} size={18} />
+          )
+        }
+        onPress={onTogglePin}
+      />
+      <RowAction
+        accessibilityLabel={`Uninstall ${app.name}`}
+        busy={deleting}
+        icon={<Trash2 color={theme.destructive} size={18} />}
+        onPress={onUninstall}
+      />
+    </View>
+  );
+}
+
+function RowAction({
+  accessibilityLabel,
+  busy,
+  icon,
+  onPress,
+}: {
+  accessibilityLabel: string;
+  busy: boolean;
+  icon: ReactNode;
+  onPress: () => void;
+}) {
+  const theme = useTheme();
+
+  return (
+    <Pressable
+      accessibilityLabel={accessibilityLabel}
+      accessibilityRole="button"
+      disabled={busy}
+      hitSlop={8}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        opacity: busy ? 0.45 : pressed ? 0.7 : 1,
+      })}
+    >
+      {busy ? (
+        <ActivityIndicator color={theme.textSecondary} size="small" />
+      ) : (
+        icon
+      )}
     </Pressable>
   );
 }

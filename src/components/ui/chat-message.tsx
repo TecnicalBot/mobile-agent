@@ -2718,7 +2718,7 @@ function ReasoningTraceRow({ block, active }: { block: ReasoningBlock; active: b
   return (
     <Trace>
       <TraceCollapsible open={open ?? running} onOpenChange={setOpen}>
-        <TraceCollapsibleTrigger>
+        <TraceCollapsibleTrigger showChevron={!running}>
           <TraceLine>
             {running ? <Loading label="Thinking…" /> : (
               <>

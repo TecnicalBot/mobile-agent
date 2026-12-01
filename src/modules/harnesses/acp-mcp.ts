@@ -1,7 +1,7 @@
 import type { McpServerConfig } from "@/core/types/app-state";
 import type { AcpMcpServer } from "./acp-client";
 
-/** Matches OpenCode's phone tool server name so both harnesses read alike. */
+/** Matches OpenCode's phone tool server name so every harness reads alike. */
 export const ACP_PHONE_MCP_SERVER = "mobile_agent_phone";
 
 export type AcpMcpCredentials = {

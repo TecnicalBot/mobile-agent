@@ -40,8 +40,22 @@ import type {
   SendMessageInput,
   StoredMessage,
 } from "@/core/types/app-state";
-import { useAntigravityHarnessController } from "@/hooks/use-antigravity-harness";
-import { useClaudeHarnessController } from "@/hooks/use-claude-harness";
+import { useAcpHarnessController } from "@/hooks/use-acp-harness";
+import {
+  ACP_PROFILES,
+  ANTIGRAVITY_PROFILE,
+  CLAUDE_PROFILE,
+  CODEX_PROFILE,
+  COPILOT_PROFILE,
+  CURSOR_PROFILE,
+  GEMINI_PROFILE,
+  GOOSE_PROFILE,
+  KIMI_PROFILE,
+  KIRO_PROFILE,
+  MISTRAL_VIBE_PROFILE,
+  QWEN_PROFILE,
+  type AcpHarnessID,
+} from "@/modules/harnesses/acp-profile";
 import { useOpenCode } from "@/hooks/use-opencode";
 import type { HarnessID } from "@/modules/harnesses/catalog";
 import { makeOpenCodeClient } from "@/modules/harnesses/opencode";
@@ -1763,18 +1777,46 @@ function useOpenCodeHarnessController() {
  */
 function useHarnessController() {
   const opencode = useOpenCodeHarnessController();
-  const antigravity = useAntigravityHarnessController();
-  const claude = useClaudeHarnessController();
+  const acpControllers = {
+    antigravity: useAcpHarnessController(ANTIGRAVITY_PROFILE),
+    claude: useAcpHarnessController(CLAUDE_PROFILE),
+    codex: useAcpHarnessController(CODEX_PROFILE),
+    gemini: useAcpHarnessController(GEMINI_PROFILE),
+    qwen: useAcpHarnessController(QWEN_PROFILE),
+    kimi: useAcpHarnessController(KIMI_PROFILE),
+    copilot: useAcpHarnessController(COPILOT_PROFILE),
+    goose: useAcpHarnessController(GOOSE_PROFILE),
+    cursor: useAcpHarnessController(CURSOR_PROFILE),
+    kiro: useAcpHarnessController(KIRO_PROFILE),
+    "mistral-vibe": useAcpHarnessController(MISTRAL_VIBE_PROFILE),
+  } satisfies Record<
+    AcpHarnessID,
+    ReturnType<typeof useAcpHarnessController>
+  >;
+  const acpEntries = ACP_PROFILES.map((profile) => ({
+    profile,
+    controller: acpControllers[profile.id],
+  }));
+  const harnesses = { opencode, ...acpControllers };
   const phoneBridge = usePhoneBridge();
-  const harnesses = useMemo(
-    () => ({ opencode, antigravity, claude }),
-    [opencode, antigravity, claude],
-  );
-  type Controller = typeof opencode | typeof antigravity | typeof claude;
-  const controllers: Controller[] = [opencode, antigravity, claude];
+  type Controller = typeof opencode | (typeof acpEntries)[number]["controller"];
+  const controllers: Controller[] = [
+    opencode,
+    ...acpEntries.map((entry) => entry.controller),
+  ];
+  // The latest controller list, used by callbacks that must keep a stable
+  // identity across renders (the sidebar refresh effect depends on it). The
+  // effect intentionally runs after every commit because the hook results are
+  // new objects on each render.
+  const controllersRef = useRef(controllers);
+  useEffect(() => {
+    controllersRef.current = controllers;
+  });
 
   const activeController =
     controllers.find((controller) => controller.active) ?? null;
+  const activeAcpEntry =
+    acpEntries.find((entry) => entry.controller.active) ?? null;
   const connectedHarnessUrl =
     activeController?.connectionUrl ??
     controllers.find((controller) => controller.connectionUrl)?.connectionUrl ??
@@ -1787,11 +1829,7 @@ function useHarnessController() {
   }, [connectedHarnessUrl, noteHarnessUrl]);
   const activeHarnessID: HarnessID | null = opencode.active
     ? "opencode"
-    : antigravity.active
-      ? "antigravity"
-      : claude.active
-        ? "claude"
-        : null;
+    : (activeAcpEntry?.profile.id ?? null);
   const connected = activeController
     ? activeController.connected
     : controllers.some((controller) => controller.connected);
@@ -1803,12 +1841,12 @@ function useHarnessController() {
         ? "connected"
         : "disconnected");
 
-  const controllerForRef = (ref: string): Controller =>
-    ref.startsWith("harness:claude/")
-      ? claude
-      : ref.startsWith("harness:antigravity/")
-        ? antigravity
-        : opencode;
+  const controllerForRef = (ref: string): Controller => {
+    const entry = acpEntries.find(({ profile }) =>
+      ref.startsWith(profile.modelPrefix),
+    );
+    return entry?.controller ?? opencode;
+  };
 
   const otherControllers = (target: Controller) =>
     controllers.filter((controller) => controller !== target);
@@ -1870,20 +1908,11 @@ function useHarnessController() {
 
   // The sidebar refreshes sessions when it opens. Keep this identity stable so
   // that effect does not fire on every provider render.
-  const opencodeRefreshSessions = opencode.refreshSessions;
-  const antigravityRefreshSessions = antigravity.refreshSessions;
-  const claudeRefreshSessions = claude.refreshSessions;
   const refreshSessions = useCallback(async () => {
-    await Promise.allSettled([
-      opencodeRefreshSessions(),
-      antigravityRefreshSessions(),
-      claudeRefreshSessions(),
-    ]);
-  }, [
-    opencodeRefreshSessions,
-    antigravityRefreshSessions,
-    claudeRefreshSessions,
-  ]);
+    await Promise.allSettled(
+      controllersRef.current.map((controller) => controller.refreshSessions()),
+    );
+  }, []);
 
   return {
     active: controllers.some((controller) => controller.active),
@@ -1891,27 +1920,19 @@ function useHarnessController() {
     connected,
     status,
     error: activeController?.error ?? null,
-    authRequired:
-      activeHarnessID === "antigravity"
-        ? antigravity.authRequired
-        : activeHarnessID === "claude"
-          ? claude.authRequired
-          : false,
-    authStatus:
-      activeHarnessID === "antigravity"
-        ? antigravity.authStatus
-        : activeHarnessID === "claude"
-          ? claude.authStatus
-          : null,
+    authRequired: activeAcpEntry?.controller.authRequired ?? false,
+    authStatus: activeAcpEntry?.controller.authStatus ?? null,
     commands:
       activeController && "commands" in activeController
         ? activeController.commands
         : [],
-    models: [...opencode.models, ...antigravity.models, ...claude.models],
+    models: [
+      ...opencode.models,
+      ...acpEntries.flatMap((entry) => entry.controller.models),
+    ],
     availableModels: [
       ...opencode.availableModels,
-      ...antigravity.availableModels,
-      ...claude.availableModels,
+      ...acpEntries.flatMap((entry) => entry.controller.availableModels),
     ],
     sessions: activeController?.sessions ?? opencode.sessions,
     linkedConversationId: activeController?.linkedConversationId ?? null,
@@ -1953,19 +1974,19 @@ function useHarnessController() {
     connect: async () => {
       await Promise.allSettled([
         opencode.connect(),
-        antigravity.connect(),
-        claude.connect(),
+        ...acpEntries.map((entry) => entry.controller.connect()),
       ]);
     },
     disconnect: () => {
       opencode.disconnect();
-      antigravity.disconnect();
-      claude.disconnect();
+      for (const entry of acpEntries) entry.controller.disconnect();
     },
     selectModel,
     selectedModelRef: activeController?.selectedModelRef ?? null,
     hasConversationLink: (conversationId: string) =>
-      controllers.some((controller) => controller.hasConversationLink(conversationId)),
+      controllers.some((controller) =>
+        controller.hasConversationLink(conversationId),
+      ),
     attachConversation,
     detachConversation: async () =>
       (await activeController?.detachConversation()) ?? null,
@@ -2012,19 +2033,15 @@ function useHarnessController() {
         await activeController.refresh();
         return;
       }
-      await Promise.allSettled([
-        opencode.refresh(),
-        antigravity.refresh(),
-        claude.refresh(),
-      ]);
+      await Promise.allSettled(
+        controllersRef.current.map((controller) => controller.refresh()),
+      );
     },
     refreshSessions,
     mutate: activeController?.mutate ?? opencode.mutate,
     approvalMode: activeController?.approvalMode ?? "ask",
     deactivate: () => {
-      opencode.deactivate();
-      antigravity.deactivate();
-      claude.deactivate();
+      for (const controller of controllers) controller.deactivate();
     },
     newChat: async () => {
       await deactivateOther(activeController ?? opencode);

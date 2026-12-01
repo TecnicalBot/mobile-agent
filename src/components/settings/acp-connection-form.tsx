@@ -226,7 +226,7 @@ export function AcpConnectionForm({
     const ownEntry = payload.bridges.find((entry) => entry.id === profile.id);
     if (!ownEntry) {
       setError(
-        `This QR code does not include ${profile.label}. Run \`mabridge\` with both harnesses, then scan again.`,
+        `This QR code does not include ${profile.label}. Run \`mabridge\` on a host with ${profile.label} installed, then scan again.`,
       );
       scanned.current = false;
       setPairing(null);
@@ -601,7 +601,7 @@ export function AcpConnectionForm({
                 {profile.bridgeHint}
               </Text>
               <Text className="font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark">
-                Install once, then start both harnesses:
+                Install once, then start every installed harness:
               </Text>
               <Text
                 selectable
@@ -619,7 +619,7 @@ export function AcpConnectionForm({
               </Text>
               <Text className="font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark">
                 `mabridge` prints a one-time QR and creates one stable token
-                shared by both bridges. Use `mabridge --no-pair` to print the
+                shared by every bridge. Use `mabridge --no-pair` to print the
                 URLs and token instead.
               </Text>
               <Text className="font-sans text-xs text-muted-foreground dark:text-muted-foreground-dark">

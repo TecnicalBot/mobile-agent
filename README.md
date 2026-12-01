@@ -8,7 +8,7 @@ Mobile Agent is an open-source AI agent built specifically for mobile devices th
 
 ## Features
 
-- Connects with Antigravity, Claude, Opencode.
+- Connects with OpenCode, Antigravity, Claude, Codex, Gemini CLI, Qwen Code, Kimi Code, GitHub Copilot, Goose, Cursor, Kiro, and Mistral Vibe.
 - Generate/Edit videos without any video generate model.
 - On-device models that can run completely offline
 - Runs completely on-device
@@ -20,6 +20,7 @@ Mobile Agent is an open-source AI agent built specifically for mobile devices th
 - Direct access to phone's internal storage
 - Android permission-based access
 - Community plugins
+- Agent-built apps that install to your home screen (no store, no APK)
 - Voice to text support.
 
 ## Installation
@@ -31,26 +32,30 @@ The application is distributed through GitHub Releases.
 3. Grant the required permissions.
 4. Start using Mobile Agent.
 
-## Connect Antigravity or Claude
+## Connect a host harness
 
-Antigravity and Claude run as host-side ACP harnesses. On the computer that has
-`agy` and/or `claude-agent-acp` installed, run the installer once:
+OpenCode runs directly. Antigravity, Claude, Codex, Gemini CLI, Qwen Code,
+Kimi Code, GitHub Copilot, Goose, Cursor, Kiro, and Mistral Vibe run as
+host-side ACP harnesses. On the computer that has one or more of those CLIs
+installed, run the installer once:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/tecnicalbot/mobile-agent/main/tools/install.sh | sh
 mabridge
 ```
 
-The installer adds a portable Node.js when needed. `mabridge` starts both
-bridges on your LAN and prints a five-minute pairing QR. In the app, open
-**Settings → Harnesses** and scan the QR. One scan configures both harnesses;
-the stable bridge token is created once and reused across restarts. The bridges
-keep running in the foreground until you press Ctrl+C.
+The installer adds a portable Node.js when needed. `mabridge` starts every
+installed bridge on your LAN and prints a five-minute pairing QR. In the app,
+open **Settings → Harnesses** and scan the QR. One scan configures every
+harness; the stable bridge token is created once and reused across restarts.
+The bridges keep running in the foreground until you press Ctrl+C.
 
-Use `mabridge --no-pair` to print the URLs and token instead, or see
+Use `mabridge --no-pair` to print the URLs and token instead, or see the
+[ACP bridge guide](tools/acp-bridge/README.md) for every harness, flags, manual
+setup, and security details. The
 [Antigravity](tools/antigravity-bridge/README.md) and
-[Claude](tools/claude-bridge/README.md) for manual setup, flags, and security
-notes.
+[Claude](tools/claude-bridge/README.md) notes remain available for deeper
+walkthroughs.
 
 ## Contributing
 

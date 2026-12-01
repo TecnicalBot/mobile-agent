@@ -1177,6 +1177,7 @@ export default function SettingsProvidersScreen() {
                           : "Models from live provider catalogs"}
                     </Text>
                     {selectedProvider.authType === "apiKey" ||
+                    selectedProvider.authType === "none" ||
                     selectedProvider.family === "ollama" ? (
                       <Button
                         loading={

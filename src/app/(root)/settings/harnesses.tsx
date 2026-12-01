@@ -16,8 +16,7 @@ import {
 import { DrawerPager, DrawerPagerPage } from "@/components/ui/drawer-pager";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
-import { AntigravityConnectionForm } from "@/components/settings/antigravity-connection-form";
-import { ClaudeConnectionForm } from "@/components/settings/claude-connection-form";
+import { AcpConnectionForm } from "@/components/settings/acp-connection-form";
 import { OpenCodeConnectionForm } from "@/components/settings/opencode-connection-form";
 import {
   ProviderModelRow,
@@ -29,6 +28,7 @@ import {
   SUPPORTED_HARNESSES,
   type HarnessID,
 } from "@/modules/harnesses/catalog";
+import { ACP_PROFILES } from "@/modules/harnesses/acp-profile";
 import { summarizeAcpAuthStatus } from "@/modules/harnesses/acp-auth-status";
 import { useHarness } from "@/providers/harness-state";
 import { usePhoneBridge } from "@/providers/phone-bridge-state";
@@ -48,6 +48,10 @@ export default function SettingsHarnessesScreen() {
   const definition =
     SUPPORTED_HARNESSES.find((entry) => entry.id === selectedID) ??
     SUPPORTED_HARNESSES[0];
+  const acpProfile =
+    selectedID === "opencode"
+      ? null
+      : (ACP_PROFILES.find((profile) => profile.id === selectedID) ?? null);
   const controller = harness.harnesses[selectedID];
   const loading = controller.status === "connecting";
   const authRequiredFor = (id: HarnessID) =>
@@ -397,23 +401,17 @@ export default function SettingsHarnessesScreen() {
                 </View>
               </DrawerHeader>
               {open && page === 1 ? (
-                selectedID === "antigravity" ? (
-                  <AntigravityConnectionForm
-                    key="antigravity"
-                    onConnected={() => {
-                      void controller.connect().then(() => setPage(0));
-                    }}
-                  />
-                ) : selectedID === "claude" ? (
-                  <ClaudeConnectionForm
-                    key="claude"
+                selectedID === "opencode" || !acpProfile ? (
+                  <OpenCodeConnectionForm
+                    key="opencode"
                     onConnected={() => {
                       void controller.connect().then(() => setPage(0));
                     }}
                   />
                 ) : (
-                  <OpenCodeConnectionForm
-                    key="opencode"
+                  <AcpConnectionForm
+                    key={acpProfile.id}
+                    profile={acpProfile}
                     onConnected={() => {
                       void controller.connect().then(() => setPage(0));
                     }}

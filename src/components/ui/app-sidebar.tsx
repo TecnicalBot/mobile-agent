@@ -37,7 +37,7 @@ import {
   Edit,
   EllipsisVertical,
   LayoutGrid,
-  Library,
+  LibraryBig,
   Pause,
   Pencil,
   Pin,
@@ -270,7 +270,7 @@ export function AppSidebar() {
                     className="!min-h-10 !px-0 !py-sp-1"
                     isActive={pathname === "/library"}
                     leftIcon={
-                      <Library
+                      <LibraryBig
                         color={
                           pathname === "/library"
                             ? theme.background

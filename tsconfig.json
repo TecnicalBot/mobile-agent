@@ -17,6 +17,7 @@
       "quote-selection": ["./modules/quote-selection/index.ts"],
       "local-tts": ["./modules/local-tts/index.ts"],
       "share-target": ["./modules/share-target/index.ts"],
+      "local-apps": ["./modules/local-apps/index.ts"],
       "bridge-network": ["./modules/bridge-network/index.ts"]
     }
   },

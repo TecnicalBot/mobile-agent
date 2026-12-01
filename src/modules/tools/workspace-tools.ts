@@ -1,4 +1,9 @@
 import { createAnalyzeAudioTool } from "@/modules/tools/built-in/analyze-audio";
+import {
+  createCreateAppTool,
+  createDeleteAppTool,
+  createListAppsTool,
+} from "@/modules/tools/built-in/apps";
 import { createCreateFileTool } from "@/modules/tools/built-in/create-file";
 import { createDownloadFileTool } from "@/modules/tools/built-in/download-file";
 import { createEditTool } from "@/modules/tools/built-in/edit";
@@ -47,7 +52,9 @@ export function createWorkspaceTools(
     tools: {
       analyzeAudio: createAnalyzeAudioTool(params),
       browser: createBrowserTool(params),
+      createApp: createCreateAppTool(params),
       createFile: createCreateFileTool(params),
+      deleteApp: createDeleteAppTool(params),
       downloadFile: createDownloadFileTool({ ...params, session: params.session }),
       edit: createEditTool(params),
       exportEditorPackage: createExportEditorPackageTool(params),
@@ -56,6 +63,7 @@ export function createWorkspaceTools(
       glob: createGlobTool(params),
       grep: createGrepTool(params),
       listFiles: createListFilesTool(params),
+      listApps: createListAppsTool(params),
       listVoices: createListVoicesTool(params),
       mergeDocuments: createMergeDocumentsTool(params),
       mergePdfs: createMergePdfsTool(params),

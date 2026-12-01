@@ -4,7 +4,9 @@ import { PLAN_AGENT_NAME } from "@/modules/agents/registry";
 
 export const MUTATING_BUILT_IN_TOOL_NAMES = new Set([
   "createDirectory",
+  "createApp",
   "createFile",
+  "deleteApp",
   "deleteEntry",
   "downloadFile",
   "edit",

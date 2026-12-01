@@ -36,6 +36,7 @@ import {
   ChevronDown,
   Edit,
   EllipsisVertical,
+  LayoutGrid,
   Library,
   Pause,
   Pencil,
@@ -93,6 +94,7 @@ export function AppSidebar() {
   const settingsActive =
     pathname === "/settings" || pathname.startsWith("/settings/");
   const agentsActive = pathname === "/settings/agents";
+  const appsActive = pathname === "/apps" || pathname.startsWith("/apps/");
   const { hydrating } = useAppState();
   const {
     conversations,
@@ -293,6 +295,37 @@ export function AppSidebar() {
                       )}
                     >
                       Library
+                    </Text>
+                  </SidebarMenuButton>
+                </SidebarClose>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarClose asChild>
+                  <SidebarMenuButton
+                    className="!min-h-10 !px-0 !py-sp-1"
+                    isActive={appsActive}
+                    leftIcon={
+                      <LayoutGrid
+                        color={appsActive ? theme.background : theme.text}
+                        size={20}
+                      />
+                    }
+                    onPress={() => {
+                      if (!appsActive) {
+                        router.dismissTo("/");
+                        router.push("/apps" as never);
+                      }
+                    }}
+                  >
+                    <Text
+                      className={cn(
+                        "font-sans text-lg font-medium",
+                        appsActive
+                          ? "text-background dark:text-background-dark"
+                          : "text-foreground dark:text-foreground-dark",
+                      )}
+                    >
+                      Apps
                     </Text>
                   </SidebarMenuButton>
                 </SidebarClose>

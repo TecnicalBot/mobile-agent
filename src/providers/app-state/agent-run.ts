@@ -203,13 +203,16 @@ function formatSteeredUserContent(content: string) {
 const WORKSPACE_AUTO_APPROVED_BUILT_IN_TOOL_NAMES = new Set([
   "analyzeAudio",
   "browser",
+  "createApp",
   "createFile",
+  "deleteApp",
   "edit",
   "exportEditorPackage",
   "fetchPage",
   "getVideoFrame",
   "glob",
   "grep",
+  "listApps",
   "listFiles",
   "listVoices",
   "previewMix",
@@ -1636,13 +1639,16 @@ export async function executeClaimedAgentRun(
               tools,
               pickEnabledTools(workspaceTools, [
                 ["analyzeAudio", enabledFor("workspaceRenderVideo")],
+                ["createApp", enabledFor("workspaceCreateFile")],
                 ["createFile", enabledFor("workspaceCreateFile")],
+                ["deleteApp", enabledFor("workspaceCreateFile")],
                 ["downloadFile", enabledFor("downloadFile")],
                 ["edit", enabledFor("workspaceEdit")],
                 ["getVideoFrame", enabledFor("workspaceRenderVideo")],
                 ["glob", enabledFor("workspaceGlob")],
                 ["fetchPage", enabledFor("workspaceFetchPage")],
                 ["grep", enabledFor("workspaceGrep")],
+                ["listApps", true],
                 ["listFiles", enabledFor("workspaceListFiles")],
                 ["listVoices", enabledFor("workspaceRenderVideo")],
                 ["mergeDocuments", enabledFor("workspaceCreateFile")],
@@ -2067,7 +2073,9 @@ export async function executeClaimedAgentRun(
       promptProfile !== "minimal" &&
       run.fileContextSource !== "external-folder" &&
       builtInRuntimeTools &&
-      ("createFile" in builtInRuntimeTools || "write" in builtInRuntimeTools)
+      ("createFile" in builtInRuntimeTools ||
+        "createApp" in builtInRuntimeTools ||
+        "write" in builtInRuntimeTools)
         ? buildWorkspaceSystemPrompt({
             tools: Object.keys(runtimeTools ?? {}),
           })

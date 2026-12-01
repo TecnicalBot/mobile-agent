@@ -1,7 +1,9 @@
 import { Alert, Linking } from "react-native";
 import * as WebBrowser from "expo-web-browser";
+import { router } from "expo-router";
 
 export const ALLOWED_LINK_PROTOCOLS = new Set([
+  "app:",
   "http:",
   "https:",
   "mailto:",
@@ -12,6 +14,15 @@ export function getLinkProtocol(url: string): string | null {
   return /^([a-z][a-z\d+.-]*):/i.exec(url)?.[1]?.toLowerCase() ?? null;
 }
 
+/** `app://notes` and `app://apps/notes` both open the installed app. */
+function parseAppLink(url: string): string | null {
+  const match = /^app:\/\/(?:apps\/)?([a-z0-9][a-z0-9-]{0,63})(?:[/?#]|$)/i.exec(
+    url.trim(),
+  );
+
+  return match?.[1]?.toLowerCase() ?? null;
+}
+
 /**
  * Opens a link in an in-app browser. http(s) links go through Chrome Custom
  * Tabs / SFSafariViewController — the same mechanism Instagram and X use —
@@ -20,6 +31,36 @@ export function getLinkProtocol(url: string): string | null {
  */
 export async function openExternalLink(url: string) {
   const protocol = getLinkProtocol(url);
+
+  if (protocol === "app") {
+    const appId = parseAppLink(url);
+
+    if (!appId) {
+      Alert.alert("Unable to open app", "This app link is not valid.");
+      return;
+    }
+
+    // Prefer the standalone native window, exactly like the pinned icon.
+    try {
+      const [{ isLocalAppsSupported, launchApp }, { getWorkspaceDirectory }] =
+        await Promise.all([
+          import("local-apps"),
+          import("@/core/services/workspace-file-service"),
+        ]);
+
+      if (
+        isLocalAppsSupported &&
+        (await launchApp(appId, getWorkspaceDirectory().uri))
+      ) {
+        return;
+      }
+    } catch {
+      // Fall back to the in-app viewer below.
+    }
+
+    router.push(`/apps/${appId}` as never);
+    return;
+  }
 
   if (!protocol || !ALLOWED_LINK_PROTOCOLS.has(`${protocol}:`)) {
     Alert.alert("Unable to open link", "This link type is not supported.");

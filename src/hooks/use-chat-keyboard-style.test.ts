@@ -131,6 +131,29 @@ describe("chat keyboard padding", () => {
     expect(state.computeStyle?.()).toEqual({ paddingBottom: 0 });
   });
 
+  it("closes on the UI thread even when the React visibility flag is stale", () => {
+    // A run can keep the JS thread busy while the keyboard dismisses. The
+    // React flag (and its render) then arrives late. The animated padding must
+    // still follow the UI-thread event, not the stale flag.
+    state.visible = true;
+    state.height = 340;
+    useChatKeyboardStyle(true);
+    const handler = vi.mocked(useKeyboardHandler).mock.calls[0][0];
+
+    handler.onMove?.(event(340));
+    expect(state.computeStyle?.()).toEqual({ paddingBottom: 340 });
+
+    handler.onEnd?.(event(0));
+    expect(state.computeStyle?.()).toEqual({ paddingBottom: 0 });
+
+    // The next frame still has keyboardVisible === true in this test; the
+    // padding must not come back from the stale React value.
+    expect(state.computeStyle?.()).toEqual({ paddingBottom: 0 });
+
+    handler.onMove?.(event(300));
+    expect(state.computeStyle?.()).toEqual({ paddingBottom: 300 });
+  });
+
   it("handles instantaneous opening and stale heights with zero progress", () => {
     useChatKeyboardStyle(true);
     const handler = vi.mocked(useKeyboardHandler).mock.calls[0][0];

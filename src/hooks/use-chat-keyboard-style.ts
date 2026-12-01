@@ -69,10 +69,12 @@ export function useChatKeyboardStyle(keyboardVisible: boolean) {
     if (!keyboardVisible) keyboardHeight.value = 0;
   }, [keyboardHeight, keyboardVisible]);
 
-  // A hide notification must clear the padding even if Android's final
-  // animation frame was missed. Return an explicit zero: dropping an animated
-  // style property does not undo the value already applied to the native view.
+  // The shared value is the only source of truth here. The React
+  // `keyboardVisible` flag is delivered on the JS thread, which can be busy
+  // while a response streams. Gating the padding on it left the keyboard-sized
+  // gap in place after a dismissal until the next render. UI-thread callbacks
+  // (plus the native did-hide fallbacks above) clear the value immediately.
   return useAnimatedStyle(() => ({
-    paddingBottom: keyboardVisible ? Math.max(0, keyboardHeight.value) : 0,
+    paddingBottom: Math.max(0, keyboardHeight.value),
   }));
 }

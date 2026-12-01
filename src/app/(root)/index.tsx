@@ -171,6 +171,12 @@ import {
 } from "@/modules/runtime/tool-label";
 import { appendQuote, formatQuotedText } from "@/modules/chat/quote-text";
 import { continueComposerList } from "@/modules/chat/composer-lists";
+import {
+  COMPOSER_HORIZONTAL_PADDING,
+  COMPOSER_VERTICAL_PADDING,
+  resolveComposerHeight,
+  shouldRemeasureComposer,
+} from "@/modules/chat/composer-measure";
 import { getAssistantResponseFooters } from "@/modules/chat/assistant-response";
 import {
   CHATGPT_USAGE_SETTINGS_URL,
@@ -1575,15 +1581,129 @@ const ChatInput = memo(function ChatInput({
   // (e.g. when inserting the next list marker). Remember what we replaced so
   // the echo cannot undo it.
   const pendingListEditRef = useRef<string | null>(null);
+  const [composerContentHeight, setComposerContentHeight] = useState(0);
+  const [composerWidth, setComposerWidth] = useState(0);
+  // A second, auto-sized TextInput is mounted briefly to measure content that
+  // arrived in one shot. A fixed-height field can emit a stale
+  // `onContentSizeChange` after a paste and then never lay out again, which is
+  // why the composer only grew after another keystroke. The mirror has no fixed
+  // height, so its native content size always reflects the current text.
+  const [composerMeasureRequest, setComposerMeasureRequest] = useState<{
+    id: number;
+    text: string;
+  } | null>(null);
+  const composerMeasureIDRef = useRef(0);
+  const composerMeasurePendingRef = useRef(false);
+  const composerAuthoritativeRef = useRef<{
+    text: string;
+    width: number;
+  } | null>(null);
+  const composerDeferredMeasureRef = useRef<string | null>(null);
+  const composerMeasureTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  // Bumped to force a re-mount of the composer field. Android only fires
+  // `onContentSizeChange` when a controlled TextInput mounts, not when its
+  // value is set programmatically, so a remount is what re-measures the height.
+  const [composerKey, setComposerKey] = useState(0);
+
+  const applyComposerContentHeight = useCallback((height: number) => {
+    const next = Math.max(0, Math.ceil(height));
+    setComposerContentHeight((current) => (current === next ? current : next));
+  }, []);
+
+  const clearComposerMeasureTimeout = useCallback(() => {
+    if (composerMeasureTimeoutRef.current) {
+      clearTimeout(composerMeasureTimeoutRef.current);
+      composerMeasureTimeoutRef.current = null;
+    }
+  }, []);
+
+  const requestComposerMeasure = useCallback(
+    (text: string) => {
+      clearComposerMeasureTimeout();
+      if (!text.trim()) {
+        composerAuthoritativeRef.current = null;
+        composerMeasurePendingRef.current = false;
+        setComposerMeasureRequest(null);
+        setComposerContentHeight(0);
+        return;
+      }
+
+      if (composerWidth <= 0) {
+        // The field has not reported its width yet. Measure as soon as it does
+        // instead of guessing line breaks.
+        composerDeferredMeasureRef.current = text;
+        return;
+      }
+
+      composerMeasureIDRef.current += 1;
+      composerMeasurePendingRef.current = true;
+      composerDeferredMeasureRef.current = null;
+      setComposerMeasureRequest({
+        id: composerMeasureIDRef.current,
+        text,
+      });
+      // If the mirror never reports (e.g. a platform skips the mount event),
+      // stop trusting it as the only source. Real-field events can take over
+      // again; a later edit will request a fresh measurement.
+      composerMeasureTimeoutRef.current = setTimeout(() => {
+        composerMeasurePendingRef.current = false;
+        composerMeasureTimeoutRef.current = null;
+      }, 400);
+    },
+    [clearComposerMeasureTimeout, composerWidth],
+  );
+
+  const scheduleComposerMeasure = useCallback(
+    (text?: string) => {
+      // The native field can commit a pasted value after the paste callback.
+      // Wait for the next settled frame before reading the draft, so the mirror
+      // measures the text that is actually in the field.
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          requestComposerMeasure(text ?? promptRef.current);
+        });
+      });
+    },
+    [requestComposerMeasure],
+  );
+
   const setPromptValue = useCallback(
     (next: string | ((current: string) => string)) => {
+      const previous = promptRef.current;
       const value =
-        typeof next === "function" ? next(promptRef.current) : next;
+        typeof next === "function" ? next(previous) : next;
       promptRef.current = value;
       setPrompt(value);
+
+      if (shouldRemeasureComposer(previous, value)) {
+        scheduleComposerMeasure(value);
+      }
     },
-    [],
+    [scheduleComposerMeasure],
   );
+
+  useEffect(() => {
+    if (composerWidth <= 0) {
+      return;
+    }
+
+    const deferred = composerDeferredMeasureRef.current;
+    if (deferred !== null) {
+      composerDeferredMeasureRef.current = null;
+      requestComposerMeasure(deferred);
+    }
+  }, [composerWidth, requestComposerMeasure]);
+
+  // A pending safety timeout must not outlive the composer.
+  useEffect(
+    () => () => {
+      clearComposerMeasureTimeout();
+    },
+    [clearComposerMeasureTimeout],
+  );
+
   // Continue bullets and numbered lists on return, the way a notes app does.
   // The markers stay in the draft because the finished message is markdown.
   const handlePromptChange = useCallback(
@@ -1624,11 +1744,6 @@ const ChatInput = memo(function ChatInput({
     preview: string;
     quoted: string;
   } | null>(null);
-  const [composerContentHeight, setComposerContentHeight] = useState(0);
-  // Bumped to force a re-mount of the composer field. Android only fires
-  // `onContentSizeChange` when a controlled TextInput mounts, not when its
-  // value is set programmatically, so a remount is what re-measures the height.
-  const [composerKey, setComposerKey] = useState(0);
   const [filesDrawerOpen, setFilesDrawerOpen] = useState(false);
   const [composerActionsOpen, setComposerActionsOpen] = useState(false);
   const composerActionsRotation = useDerivedValue(() =>
@@ -1786,9 +1901,11 @@ const ChatInput = memo(function ChatInput({
   // Gating on real content and resetting the measurement on empty keeps the
   // height honest without depending on that event.
   const hasComposerText = prompt.trim().length > 0;
-  const composerInputHeight = hasComposerText
-    ? Math.min(maxComposerInputHeight, Math.max(56, composerContentHeight))
-    : 56;
+  const composerInputHeight = resolveComposerHeight({
+    contentHeight: composerContentHeight,
+    hasText: hasComposerText,
+    maxHeight: maxComposerInputHeight,
+  });
   const composerScrollEnabled =
     hasComposerText && composerContentHeight > maxComposerInputHeight;
   // Trigger menus used to render every row at once, so long slash/mention
@@ -1806,9 +1923,13 @@ const ChatInput = memo(function ChatInput({
 
   useEffect(() => {
     if (!hasComposerText) {
+      clearComposerMeasureTimeout();
+      composerAuthoritativeRef.current = null;
+      composerMeasurePendingRef.current = false;
+      setComposerMeasureRequest(null);
       setComposerContentHeight(0);
     }
-  }, [hasComposerText]);
+  }, [clearComposerMeasureTimeout, hasComposerText]);
 
   const composerTrigger = useMemo(() => getComposerTrigger(prompt), [prompt]);
 
@@ -2148,9 +2269,15 @@ const ChatInput = memo(function ChatInput({
     setPendingQuote(null);
     KeyboardController.dismiss();
 
+    let clearedSelection: Promise<void> | null = null;
     try {
       scrollToEnd();
-      await setSelectedFileIds([]);
+      // Do not wait for the selection write before handing the prompt to the
+      // provider: on a slow device that database round-trip delayed the user's
+      // bubble, and sendMessage already clears the selection in its own
+      // snapshot/DB update. The promise is kept so a failed send can restore
+      // the attachments only after the clear has settled.
+      clearedSelection = setSelectedFileIds([]).catch(console.error);
 
       await onSend({
         content: cleanPrompt,
@@ -2173,6 +2300,9 @@ const ChatInput = memo(function ChatInput({
       });
       Alert.alert("Send failed", errorMessage);
       setPromptValue(previousPrompt);
+      // The clear was started without blocking the send. Let it settle before
+      // restoring, so a slow write cannot erase the restored attachments.
+      if (clearedSelection) await clearedSelection;
       await setSelectedFileIds(previousSelectedFileIds);
     } finally {
       sendingRef.current = false;
@@ -3002,20 +3132,46 @@ const ChatInput = memo(function ChatInput({
                 ) : null}
                 <TextInputWrapper
                   style={{ height: composerInputHeight, width: "100%" }}
+                  onLayout={(event) => {
+                    const width = Math.round(event.nativeEvent.layout.width);
+                    setComposerWidth((current) =>
+                      current === width ? current : width,
+                    );
+                  }}
                   onPaste={(payload) => {
+                    if (payload.type === "text") {
+                      scheduleComposerMeasure();
+                    }
                     handlePaste(payload).catch(console.error);
                   }}
                 >
                   <Textarea
                     key={composerKey}
                     ref={composerRef}
-                    className="min-h-0 rounded-full border-0 bg-transparent px-4 py-3 text-base dark:bg-transparent"
+                    className="min-h-0 rounded-full border-0 bg-transparent text-base dark:bg-transparent"
                     onChangeText={handlePromptChange}
                     onFocus={() => setComposerActionsOpen(false)}
                     onContentSizeChange={(event) => {
-                      const height = Math.ceil(event.nativeEvent.contentSize.height);
-                      setComposerContentHeight((current) =>
-                        current === height ? current : height,
+                      // While a paste measurement is in flight (or after it has
+                      // already measured this exact draft) the fixed-height
+                      // field can still report the pre-edit layout. Ignore that
+                      // stale value so it cannot shrink the composer again.
+                      if (composerMeasurePendingRef.current) {
+                        return;
+                      }
+
+                      const authoritative =
+                        composerAuthoritativeRef.current;
+                      if (
+                        authoritative &&
+                        authoritative.text === promptRef.current &&
+                        authoritative.width === composerWidth
+                      ) {
+                        return;
+                      }
+
+                      applyComposerContentHeight(
+                        event.nativeEvent.contentSize.height,
                       );
                     }}
                     placeholder={
@@ -3026,10 +3182,63 @@ const ChatInput = memo(function ChatInput({
                     returnKeyType="default"
                     scrollEnabled={composerScrollEnabled}
                     submitBehavior="newline"
-                    style={{ height: composerInputHeight, ...CHAT_TEXT_STYLE }}
+                    style={{
+                      height: composerInputHeight,
+                      paddingHorizontal: COMPOSER_HORIZONTAL_PADDING,
+                      paddingVertical: COMPOSER_VERTICAL_PADDING,
+                      ...CHAT_TEXT_STYLE,
+                    }}
                     value={prompt}
                   />
                 </TextInputWrapper>
+                {composerMeasureRequest ? (
+                  <Textarea
+                    key={composerMeasureRequest.id}
+                    accessibilityElementsHidden
+                    accessible={false}
+                    autoCorrect={false}
+                    className="absolute left-0 top-0 min-h-0 border-0 bg-transparent font-sans text-base dark:bg-transparent"
+                    contextMenuHidden
+                    importantForAccessibility="no-hide-descendants"
+                    onContentSizeChange={(event) => {
+                      const { height } = event.nativeEvent.contentSize;
+                      const measuredText = composerMeasureRequest.text;
+                      if (promptRef.current !== measuredText) {
+                        // The draft changed while this mirror was laying out.
+                        // Measure the current text instead of applying a stale
+                        // height that could shrink or clip the composer.
+                        scheduleComposerMeasure(promptRef.current);
+                        return;
+                      }
+                      // This measurement is for exactly this draft and width.
+                      // Keep it until the draft changes so a late stale event
+                      // from the real field is discarded instead of applied.
+                      composerAuthoritativeRef.current = {
+                        text: measuredText,
+                        width: composerWidth,
+                      };
+                      composerMeasurePendingRef.current = false;
+                      clearComposerMeasureTimeout();
+                      applyComposerContentHeight(height);
+                      setComposerMeasureRequest(null);
+                    }}
+                    pointerEvents="none"
+                    scrollEnabled={false}
+                    showSoftInputOnFocus={false}
+                    disabled
+                    style={{
+                      position: "absolute",
+                      left: 0,
+                      top: 0,
+                      width: composerWidth,
+                      opacity: 0,
+                      paddingHorizontal: COMPOSER_HORIZONTAL_PADDING,
+                      paddingVertical: COMPOSER_VERTICAL_PADDING,
+                      ...CHAT_TEXT_STYLE,
+                    }}
+                    value={composerMeasureRequest.text}
+                  />
+                ) : null}
 
                 <View className="h-[56px] flex-row items-center gap-2 px-2 pb-2">
                   <Pressable

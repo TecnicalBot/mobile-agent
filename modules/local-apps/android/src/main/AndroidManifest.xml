@@ -1,0 +1,15 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <!-- Standalone host for a pinned agent app. The shortcut opens this
+         activity directly so the app gets its own task and window. -->
+    <activity
+      android:name="expo.modules.localapps.AppLauncherActivity"
+      android:autoRemoveFromRecents="true"
+      android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density"
+      android:documentLaunchMode="intoExisting"
+      android:exported="true"
+      android:taskAffinity=""
+      android:theme="@android:style/Theme.Material.Light.NoActionBar"
+      android:windowSoftInputMode="adjustResize" />
+  </application>
+</manifest>

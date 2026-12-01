@@ -328,7 +328,7 @@ export default function LibraryScreen() {
                 accessibilityRole="button"
                 accessibilityState={{ selected: active }}
                 className={cn(
-                  "items-center rounded-ui border px-sp-3 py-sp-1",
+                  "items-center rounded-ui border px-sp-2 py-sp-1",
                   active
                     ? "border-foreground bg-secondary dark:border-foreground-dark dark:bg-secondary-dark"
                     : "border-border bg-card dark:border-border-dark dark:bg-card-dark",

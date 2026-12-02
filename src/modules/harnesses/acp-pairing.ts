@@ -48,7 +48,7 @@ export function parseAcpPairingPayload(
 ): AcpPairingPayload {
   const input = value.trim();
   if (!input.startsWith("{")) {
-    throw new Error("Scan the pairing QR shown by `mabridge`.");
+    throw new Error("Scan the pairing QR shown by `npx mabridge`.");
   }
 
   let parsed: unknown;
@@ -71,7 +71,7 @@ export function parseAcpPairingPayload(
     throw new Error("The pairing QR has an invalid expiry.");
   }
   if (expiresAt && expiresAt <= (options?.now ?? Date.now())) {
-    throw new Error("This pairing QR has expired. Run `mabridge` again.");
+    throw new Error("This pairing QR has expired. Run `npx mabridge` again.");
   }
 
   const rawBridges = payload.bridges;

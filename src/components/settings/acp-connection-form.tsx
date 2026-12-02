@@ -69,7 +69,7 @@ function pairErrorMessage(result: PairResult, aborted: boolean): string {
   }
   const detail = result.error?.message.trim() ?? "";
   if (result.phase === "redeem") {
-    return `Could not redeem the ${result.profile.label} pairing code${location}. Run \`mabridge\` again for a fresh QR.${
+    return `Could not redeem the ${result.profile.label} pairing code${location}. Run \`npx mabridge\` again for a fresh QR.${
       detail ? ` (${detail})` : ""
     }`;
   }
@@ -226,7 +226,7 @@ export function AcpConnectionForm({
     const ownEntry = payload.bridges.find((entry) => entry.id === profile.id);
     if (!ownEntry) {
       setError(
-        `This QR code does not include ${profile.label}. Run \`mabridge\` on a host with ${profile.label} installed, then scan again.`,
+        `This QR code does not include ${profile.label}. Run \`npx mabridge\` on a host with ${profile.label} installed, then scan again.`,
       );
       scanned.current = false;
       setPairing(null);
@@ -509,11 +509,11 @@ export function AcpConnectionForm({
                   selectable
                   className="text-center font-mono text-sm text-foreground dark:text-foreground-dark"
                 >
-                  mabridge
+                  npx mabridge
                 </Text>
                 <Text className="text-center font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark">
-                  Then scan the one-time pairing QR. It configures every harness
-                  printed in the code.
+                  Scan the one-time pairing QR it prints. It configures every
+                  harness printed in the code.
                 </Text>
               </View>
             )}
@@ -601,32 +601,24 @@ export function AcpConnectionForm({
                 {profile.bridgeHint}
               </Text>
               <Text className="font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark">
-                Install once, then start every installed harness:
+                On that computer, run:
               </Text>
               <Text
                 selectable
                 className="font-sans text-xs text-foreground dark:text-foreground-dark"
               >
-                curl -fsSL
-                https://raw.githubusercontent.com/tecnicalbot/mobile-agent/main/tools/install.sh
-                | sh
-              </Text>
-              <Text
-                selectable
-                className="font-sans text-xs text-foreground dark:text-foreground-dark"
-              >
-                mabridge
+                npx mabridge
               </Text>
               <Text className="font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark">
-                `mabridge` prints a one-time QR and creates one stable token
-                shared by every bridge. Use `mabridge --no-pair` to print the
-                URLs and token instead.
+                <Text className="font-mono">npx mabridge</Text> prints a one-time
+                QR and creates one stable token shared by every bridge. Use{" "}
+                <Text className="font-mono">npx mabridge --no-pair</Text> to
+                print the URLs and token instead.
               </Text>
               <Text className="font-sans text-xs text-muted-foreground dark:text-muted-foreground-dark">
                 Starting one harness? Run{" "}
                 <Text className="font-mono">
-                  node bridge.mjs --harness {profile.id} --host 0.0.0.0 --port{" "}
-                  {profile.defaultPort}
+                  npx mabridge --only {profile.id}
                 </Text>
                 . Repo contributors can use{" "}
                 <Text className="font-mono">

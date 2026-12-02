@@ -108,9 +108,6 @@ export default function SettingsHarnessesScreen() {
                   <Text className="font-sans text-base text-foreground dark:text-foreground-dark">
                     {entry.label}
                   </Text>
-                  <Text className="font-sans text-xs text-muted-foreground dark:text-muted-foreground-dark">
-                    {entry.description}
-                  </Text>
                 </View>
                 <Text className="text-right font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark">
                   {state.status === "connecting"

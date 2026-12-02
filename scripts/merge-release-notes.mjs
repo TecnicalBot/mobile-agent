@@ -5,8 +5,8 @@ import { pathToFileURL } from "node:url";
 
 /**
  * Release notes are grouped by `## Heading` sections. When an OTA or a manual
- * re-publish updates an existing GitHub release, new bullets are appended under
- * the matching heading instead of replacing the whole body. New headings are
+ * re-publish updates an existing GitHub release, new bullets are prepended under
+ * the matching heading so the latest changes appear first. New headings are
  * added at the end, and bullets that are already present are ignored so the
  * workflow can run repeatedly without duplicating notes.
  */
@@ -83,18 +83,21 @@ export function parseReleaseNotes(markdown) {
   };
 }
 
-function appendUniqueLines(target, incoming) {
+function prependUniqueLines(target, incoming) {
   const seen = new Set(
     target.filter((line) => line.trim() !== "").map((line) => line.trim()),
   );
+  const fresh = [];
 
   for (const line of incoming) {
     const key = line.trim();
     if (key === "" || seen.has(key)) continue;
 
     seen.add(key);
-    target.push(line);
+    fresh.push(line);
   }
+
+  target.unshift(...fresh);
 }
 
 function renderReleaseNotes({ preamble, sections }) {
@@ -150,7 +153,7 @@ export function mergeReleaseNotes(existingMarkdown, incomingMarkdown) {
       sectionsByHeading.set(key, target);
     }
 
-    appendUniqueLines(target.lines, incomingSection.lines);
+    prependUniqueLines(target.lines, incomingSection.lines);
     target.lines = collapseBlankLines(target.lines);
   }
 

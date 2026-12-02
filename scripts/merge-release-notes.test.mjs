@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { mergeReleaseNotes } from "./merge-release-notes.mjs";
 
 describe("mergeReleaseNotes", () => {
-  it("appends new items under matching sections and adds new sections", () => {
+  it("prepends new items under matching sections and adds new sections", () => {
     const existing = `## What's new
 
 - Old feature
@@ -29,13 +29,13 @@ describe("mergeReleaseNotes", () => {
     expect(mergeReleaseNotes(existing, incoming)).toBe(
       `## What's new
 
-- Old feature
 - New feature
+- Old feature
 
 ## Fixes
 
-- Old fix
 - New fix
+- Old fix
 
 ## Improvements
 
@@ -75,6 +75,44 @@ describe("mergeReleaseNotes", () => {
     expect(mergeReleaseNotes("", incoming)).toBe(incoming);
   });
 
+  it("keeps the newest publish at the top across repeated updates", () => {
+    const first = mergeReleaseNotes(
+      `## Fixes
+
+- First fix
+`,
+      `## Fixes
+
+- Second fix
+`,
+    );
+
+    expect(first).toBe(
+      `## Fixes
+
+- Second fix
+- First fix
+`,
+    );
+
+    expect(
+      mergeReleaseNotes(
+        first,
+        `## Fixes
+
+- Third fix
+`,
+      ),
+    ).toBe(
+      `## Fixes
+
+- Third fix
+- Second fix
+- First fix
+`,
+    );
+  });
+
   it("matches headings case-insensitively and ignores curly apostrophes", () => {
     const existing = `## What’s new
 
@@ -88,8 +126,8 @@ describe("mergeReleaseNotes", () => {
     expect(mergeReleaseNotes(existing, incoming)).toBe(
       `## What’s new
 
-- Old feature
 - New feature
+- Old feature
 `,
     );
   });

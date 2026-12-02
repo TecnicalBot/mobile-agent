@@ -1,4 +1,12 @@
 {
   "version": 1,
-  "plugins": []
+  "plugins": [
+    {
+      "id": "google-forms",
+      "label": "Google Forms",
+      "description": "Create Google Forms from chat through your own Google Apps Script web app. No Google Cloud project or OAuth client required.",
+      "url": "https://raw.githubusercontent.com/TecnicalBot/mobile-agent/refs/heads/main/catalog/plugins/google-forms.js",
+      "author": "TecnicalBot"
+    }
+  ]
 }

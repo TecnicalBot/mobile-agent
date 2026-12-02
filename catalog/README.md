@@ -140,10 +140,16 @@ requires:
 Installing a catalog plugin sets its `sourceUrl`, so the app's plugin updater
 refreshes it daily when a newer version is published.
 
-Plugins are **not vendored in this repo**. Each entry points directly at the
-upstream `.js` file so the catalog stays small and the app always imports the
-latest published version. Add a new plugin by appending an entry with its
-upstream raw URL; do not copy plugin files into this repository.
+Third-party plugins are **not vendored in this repo**. Each entry points
+directly at the upstream `.js` file so the catalog stays small and the app
+always imports the latest published version. Add a third-party plugin by
+appending an entry with its upstream raw URL; do not copy third-party plugin
+files into this repository.
+
+First-party plugins maintained by this project live in `catalog/plugins/` and
+are referenced by their raw URL in this repository. For example,
+`catalog/plugins/google-forms.js` is published as
+`https://raw.githubusercontent.com/TecnicalBot/mobile-agent/refs/heads/main/catalog/plugins/google-forms.js`.
 
 ## Skill catalog
 

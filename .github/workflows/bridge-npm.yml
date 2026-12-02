@@ -1,0 +1,58 @@
+name: Publish mabridge
+
+# Publishes the bridge package in tools/acp-bridge to npm.
+#
+# Requires a repository secret named NPM_TOKEN: a granular npm access token
+# with publish rights for the `mabridge` package. Provenance is enabled, so the
+# package links back to this workflow run.
+#
+# Release with:
+#   npm version patch --prefix tools/acp-bridge
+#   git tag mabridge-v<version>
+#   git push origin mabridge-v<version>
+
+on:
+  push:
+    tags:
+      - "mabridge-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    name: Publish to npm
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools/acp-bridge
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      - name: Verify the tag matches the package version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version=$(node -p "require('./package.json').version")
+          tag="${GITHUB_REF_NAME#mabridge-v}"
+          if [ "$version" != "$tag" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match package version $version" >&2
+            exit 1
+          fi
+
+      - name: Verify the package contents
+        run: npm pack --dry-run
+
+      - name: Publish
+        run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

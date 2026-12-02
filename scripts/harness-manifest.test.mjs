@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-import { BRIDGE_PROFILES } from "../tools/acp-bridge/bridge.mjs";
+import { BRIDGE_PROFILES, BRIDGE_VERSION } from "../tools/acp-bridge/bridge.mjs";
 
 const profileSource = await readFile(
   fileURLToPath(
@@ -96,5 +96,22 @@ describe("ACP harness bridge manifest", () => {
     );
 
     expect(new Set(ports).size).toBe(ports.length);
+  });
+
+  it("keeps the npm package in sync with the bridge", async () => {
+    const packageJson = JSON.parse(
+      await readFile(
+        fileURLToPath(
+          new URL("../tools/acp-bridge/package.json", import.meta.url),
+        ),
+        "utf8",
+      ),
+    );
+
+    expect(packageJson.name).toBe("mabridge");
+    expect(packageJson.bin).toEqual({ mabridge: "./bridge.mjs" });
+    expect(packageJson.version).toBe(BRIDGE_VERSION);
+    expect(packageJson.engines.node).toBe(">=20");
+    expect(packageJson.files).toContain("bridge.mjs");
   });
 });

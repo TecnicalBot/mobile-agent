@@ -1,0 +1,37 @@
+{
+  "name": "mabridge",
+  "version": "1.5.0",
+  "description": "Connect Mobile Agent to OpenCode, Claude, Codex, Gemini, and other host AI harnesses over a local bridge.",
+  "type": "module",
+  "bin": {
+    "mabridge": "./bridge.mjs"
+  },
+  "files": [
+    "bridge.mjs",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "mobile-agent",
+    "acp",
+    "agent-client-protocol",
+    "bridge",
+    "opencode",
+    "claude",
+    "codex",
+    "gemini",
+    "copilot"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tecnicalbot/mobile-agent.git",
+    "directory": "tools/acp-bridge"
+  },
+  "homepage": "https://github.com/tecnicalbot/mobile-agent#connect-a-host-harness",
+  "publishConfig": {
+    "access": "public"
+  }
+}

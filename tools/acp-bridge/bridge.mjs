@@ -417,8 +417,8 @@ ${addDirLine}
   ${profile.argFlag} <value>
                          Extra argument passed to the agent. Repeatable.
 ${skipLine}
-  --pair                 Print a 5-minute one-time pairing QR at startup.
-  --no-pair              Do not print a pairing QR (default).
+  --pair                 Print a 5-minute one-time pairing QR at startup (default).
+  --no-pair              Do not print a pairing QR.
   --help                 Show this help.
 
 Advanced:
@@ -455,7 +455,7 @@ function parseArgs(profile, argv) {
     addDirs: [],
     agentArgs: [],
     skipPermissions: false,
-    pair: false,
+    pair: true,
     tokenSource: null,
     tokenCreated: false,
   };
@@ -1265,6 +1265,8 @@ function allBridgesUsage() {
   return `Mobile Agent ACP bridges ${BRIDGE_VERSION}
 
 Usage:
+  npx mabridge [options]                    (published package, no install)
+  mabridge [options]                        (command added by the installer)
   node bridge.mjs --harness <${HARNESS_NAMES.join("|")}|all> [options]
   node bridge.mjs [options]                 (same as --harness all)
 
@@ -1279,8 +1281,8 @@ ${portLines}
                             (default ${defaultTokenFile()})
   --cwd <path>              Default session working directory for every bridge
   --only <harness>          Start only one harness (${HARNESS_NAMES.join(", ")})
-  --pair                    Print one 5-minute pairing QR for all started bridges
-  --no-pair                 Do not print a pairing QR (default)
+  --pair                    Print one 5-minute pairing QR for all started bridges (default)
+  --no-pair                 Do not print a pairing QR
   --help                    Show this help
 
 Every harness keeps its own process, so one agent crashing does not stop the
@@ -1300,7 +1302,7 @@ function parseAllBridgesArgs(argv) {
     tokenFile: "",
     cwd: "",
     only: null,
-    pair: false,
+    pair: true,
   };
 
   for (let index = 0; index < argv.length; index += 1) {

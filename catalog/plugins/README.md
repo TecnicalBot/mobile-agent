@@ -68,10 +68,16 @@ and reported to the agent, which directs the user to configure them. Do not
 embed literal credentials in plugin code, and never ask the user to paste a
 secret into the chat.
 
-Plugins are **not vendored in this repo**. The catalog (`catalog/plugins.json`)
-stores only each plugin's public HTTPS URL (same as skills); the app downloads
-the `.js` source at install time and keeps the device copy refreshed via its
-`sourceUrl`. Do not commit plugin `.js` files into this repository.
+Third-party plugins are **not vendored in this repo**. The catalog
+(`catalog/plugins.json`) stores only each plugin's public HTTPS URL (same as
+skills); the app downloads the `.js` source at install time and keeps the device
+copy refreshed via its `sourceUrl`. Do not commit third-party plugin `.js` files
+into this repository.
+
+First-party plugins maintained by this project are the exception: they live in
+`catalog/plugins/*.js` and are referenced by their raw URL in this repository.
+For example, `catalog/plugins/google-forms.js` is published as
+`https://raw.githubusercontent.com/TecnicalBot/mobile-agent/refs/heads/main/catalog/plugins/google-forms.js`.
 
 ## Common import problems
 

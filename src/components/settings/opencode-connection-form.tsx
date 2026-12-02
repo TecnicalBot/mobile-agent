@@ -297,9 +297,20 @@ export function OpenCodeConnectionForm({
                 ) : null}
               </>
             ) : (
-              <Text className="text-center font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark">
-                Scan your OpenCode pairing code
-              </Text>
+              <View className="gap-sp-2">
+                <Text className="text-center font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark">
+                  On the computer, run:
+                </Text>
+                <Text
+                  selectable
+                  className="text-center font-mono text-sm text-foreground dark:text-foreground-dark"
+                >
+                  opencode pair --remote
+                </Text>
+                <Text className="text-center font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark">
+                  Then scan the one-time QR it prints.
+                </Text>
+              </View>
             )}
             {cameraError ? (
               <Text className="text-center font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark">
@@ -429,8 +440,9 @@ export function OpenCodeConnectionForm({
                   }}
                 />
                 <Text className="font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark">
-                  Paste the full link from OpenCode Pair. No password is
-                  required.
+                  On the computer, run{" "}
+                  <Text className="font-mono">opencode pair --remote</Text>, then
+                  paste the link it prints. No password is required.
                 </Text>
                 {pairing ? (
                   <>

@@ -10,6 +10,18 @@ The app does not need Termux or a harness install on the phone. Run the bridge
 on any machine that has the harness CLI of your choice, then point the app at
 it.
 
+## Run with npx
+
+If Node.js 20 or newer is already installed, skip the installer:
+
+```bash
+npx mabridge
+```
+
+`npx` downloads the published `mabridge` package and starts every harness it
+finds. Use the installer below when Node.js is missing, because it can add a
+portable Node.js and a persistent `mabridge` command.
+
 ## Install
 
 The installer downloads the single-file bridge, adds a portable Node.js when

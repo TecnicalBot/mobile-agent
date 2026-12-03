@@ -11,19 +11,20 @@ import React, {
 } from "react";
 import { AppState, Linking } from "react-native";
 import { useSQLiteContext } from "expo-sqlite";
-import Constants from "expo-constants";
 import * as Updates from "expo-updates";
 
 import { createConfigRepository } from "@/core/db/repositories/config-repository";
 import { createDrizzleDb } from "@/core/db/repositories/shared";
 import {
   type AvailableRelease,
-  type ReleaseNotes,
   checkForGitHubReleaseUpdate,
-  fetchReleaseNotes,
   installAvailableRelease,
 } from "@/modules/updates/github-release";
-import { type OtaUiPhase, getOtaUiPhase } from "@/modules/updates/ota";
+import {
+  type OtaUiPhase,
+  embeddedOtaNotes,
+  getOtaUiPhase,
+} from "@/modules/updates/ota";
 
 /** `app_settings` row holding the release tag the user chose to skip. */
 const SKIPPED_RELEASE_TAG_KEY = "skipped_release_tag";
@@ -33,7 +34,8 @@ const OTA_ACK_RETRY_ATTEMPTS = 3;
 const OTA_ACK_RETRY_MS = 300;
 
 export type OtaUpdateState = {
-  notes: ReleaseNotes | null;
+  /** Release notes embedded in the running OTA bundle, if it changed any. */
+  notes: string | null;
   phase: OtaUiPhase;
   /** Persists the running update id so the drawer never returns for it. */
   acknowledge: () => void;
@@ -103,7 +105,6 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
     null,
   );
   const [otaAckReady, setOtaAckReady] = useState(false);
-  const [otaNotes, setOtaNotes] = useState<ReleaseNotes | null>(null);
   // Acknowledgement waiting to be written (write failed once) — retried on
   // mount and on foreground so the drawer cannot come back after Close.
   const pendingOtaAckRef = useRef<string | null>(null);
@@ -270,26 +271,6 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
   }, [flushPendingOtaAck]);
 
   useEffect(() => {
-    // The running bundle has no notes of its own (eas update messages never
-    // reach the client manifest), so fall back to the GitHub release published
-    // for this app version — the changelog the OTA ships on top of.
-    if (otaPhase !== "applied" || otaNotes) return;
-
-    let cancelled = false;
-    fetchReleaseNotes(Constants.expoConfig?.version ?? "0.0.0")
-      .then((notes) => {
-        if (!cancelled) setOtaNotes(notes);
-      })
-      .catch((error) => {
-        console.warn(error);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [otaNotes, otaPhase]);
-
-  useEffect(() => {
     // The launch check is network I/O — keep it off the startup critical
     // path. First check runs when the JS thread is idle plus a grace delay;
     // returning to the app still checks immediately via the listener below.
@@ -330,7 +311,7 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
         downloadProgress,
         ota: {
           acknowledge: acknowledgeOtaUpdate,
-          notes: otaNotes,
+          notes: embeddedOtaNotes || null,
           phase: otaPhase,
         },
         release,

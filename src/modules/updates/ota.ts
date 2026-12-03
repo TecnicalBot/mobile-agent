@@ -12,6 +12,16 @@
  */
 export type OtaUiPhase = "hidden" | "applied";
 
+/**
+ * Notes for the exact OTA bundle that is running.
+ *
+ * The EAS workflow computes the release-note delta for each push and inlines it
+ * as `EXPO_PUBLIC_OTA_NOTES` while publishing. Because the value is part of the
+ * bundle, the drawer shows only that update's changes instead of the version's
+ * accumulated GitHub release notes.
+ */
+export const embeddedOtaNotes = (process.env.EXPO_PUBLIC_OTA_NOTES ?? "").trim();
+
 export type OtaUiState = {
   /** Update id the user already pressed Done on (or `null` if never). */
   acknowledgedUpdateId: string | null;

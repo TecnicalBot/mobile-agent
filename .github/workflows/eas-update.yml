@@ -93,6 +93,30 @@ jobs:
         if: steps.guard.outputs.safe == 'true'
         run: npm install -g eas-cli@25.2.0
 
+      # The drawer should describe this update, not the version's whole GitHub
+      # release body. Diff the release notes across the push and embed only the
+      # new bullets in the bundle as EXPO_PUBLIC_OTA_NOTES.
+      - name: Collect this update's release notes
+        if: steps.guard.outputs.safe == 'true'
+        shell: bash
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          PREVIOUS="$(mktemp)"
+          if [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
+            git show "$BEFORE_SHA:.release-notes.md" > "$PREVIOUS" 2>/dev/null || true
+          else
+            git show "HEAD^:.release-notes.md" > "$PREVIOUS" 2>/dev/null || true
+          fi
+          node scripts/ota-update-notes.mjs "$PREVIOUS" .release-notes.md ota-notes.md
+          if [ -s ota-notes.md ]; then
+            {
+              echo 'EXPO_PUBLIC_OTA_NOTES<<OTA_NOTES_EOF'
+              cat ota-notes.md
+              echo 'OTA_NOTES_EOF'
+            } >> "$GITHUB_ENV"
+          fi
+
       # The commit message goes through env, never through ${{ }} inside the
       # script: GitHub writes env values into the process environment without
       # shell parsing, so quotes, backticks and newlines stay inert. Inlining

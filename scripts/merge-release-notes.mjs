@@ -118,6 +118,33 @@ function renderReleaseNotes({ preamble, sections }) {
   return `${blocks.join("\n\n").trim()}\n`;
 }
 
+/**
+ * Notes that are present in `currentMarkdown` but not in `previousMarkdown`.
+ * The EAS workflow embeds this delta in each OTA bundle, so the "App has been
+ * updated" drawer shows only the changes that arrived with that update instead
+ * of the version's whole accumulated changelog.
+ */
+export function diffReleaseNotes(previousMarkdown, currentMarkdown) {
+  const current = parseReleaseNotes(currentMarkdown);
+  const previous = parseReleaseNotes(previousMarkdown);
+  const seen = new Set(
+    [...previous.preamble, ...previous.sections.flatMap((s) => s.lines)]
+      .map((line) => line.trim())
+      .filter(Boolean),
+  );
+  const fresh = (lines) =>
+    lines.filter((line) => line.trim() !== "" && !seen.has(line.trim()));
+
+  const rendered = renderReleaseNotes({
+    preamble: fresh(current.preamble),
+    sections: current.sections
+      .map((section) => ({ ...section, lines: fresh(section.lines) }))
+      .filter((section) => section.lines.length > 0),
+  });
+
+  return rendered.trim() ? rendered : "";
+}
+
 export function mergeReleaseNotes(existingMarkdown, incomingMarkdown) {
   const existing = parseReleaseNotes(existingMarkdown);
   const incoming = parseReleaseNotes(incomingMarkdown);

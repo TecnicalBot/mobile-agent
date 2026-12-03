@@ -16,13 +16,6 @@ export type AvailableRelease = {
   url: string;
 };
 
-/** Release notes for one published release, without its install assets. */
-export type ReleaseNotes = {
-  body: string;
-  name: string;
-  url: string;
-};
-
 type GitHubRelease = {
   assets?: {
     browser_download_url?: string;
@@ -41,7 +34,6 @@ let releasesCache: {
   releases: GitHubRelease[];
 } | null = null;
 let pendingCheck: Promise<AvailableRelease | null> | null = null;
-let pendingNotes: Promise<ReleaseNotes | null> | null = null;
 
 function versionParts(value: string) {
   const match = value
@@ -100,19 +92,6 @@ async function fetchPublishedReleases() {
   return releases;
 }
 
-function toReleaseNotes(release: GitHubRelease | undefined) {
-  const tagName = release?.tag_name?.trim() ?? "";
-  const url = release?.html_url?.trim() ?? "";
-
-  if (!release || !tagName || !url) return null;
-
-  return {
-    body: release.body?.trim() ?? "",
-    name: release.name?.trim() || tagName,
-    url,
-  };
-}
-
 async function fetchGitHubReleaseUpdate() {
   const published = await fetchPublishedReleases();
   const currentVersion = Constants.expoConfig?.version ?? "0.0.0";
@@ -137,31 +116,6 @@ async function fetchGitHubReleaseUpdate() {
       : null;
 
   return availableRelease;
-}
-
-/**
- * Notes for the release published for `version` — used by the OTA drawer, which
- * has no release of its own: an OTA update ships JS for the version the app is
- * already on, so the GitHub release for that version is the changelog.
- */
-export function fetchReleaseNotes(version: string) {
-  if (!pendingNotes) {
-    pendingNotes = fetchPublishedReleases()
-      .then((releases) => {
-        const wanted = version.trim().replace(/^v/i, "");
-        const match = releases.find(
-          (release) =>
-            release.tag_name?.trim().replace(/^v/i, "") === wanted &&
-            !release.prerelease,
-        );
-        return toReleaseNotes(match);
-      })
-      .finally(() => {
-        pendingNotes = null;
-      });
-  }
-
-  return pendingNotes;
 }
 
 function findApkAsset(release: GitHubRelease) {

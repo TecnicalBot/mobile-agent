@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { mergeReleaseNotes } from "./merge-release-notes.mjs";
+import {
+  diffReleaseNotes,
+  mergeReleaseNotes,
+} from "./merge-release-notes.mjs";
 
 describe("mergeReleaseNotes", () => {
   it("prepends new items under matching sections and adds new sections", () => {
@@ -130,5 +133,65 @@ describe("mergeReleaseNotes", () => {
 - Old feature
 `,
     );
+  });
+});
+
+describe("diffReleaseNotes", () => {
+  it("keeps only bullets the previous version did not have", () => {
+    const previous = `## What's new
+
+- Old feature
+
+## Fixes
+
+- Old fix
+`;
+    const current = `## What's new
+
+- New feature
+- Old feature
+
+## Fixes
+
+- Old fix
+- New fix
+
+## Improvements
+
+- Faster
+`;
+
+    expect(diffReleaseNotes(previous, current)).toBe(
+      `## What's new
+
+- New feature
+
+## Fixes
+
+- New fix
+
+## Improvements
+
+- Faster
+`,
+    );
+  });
+
+  it("returns an empty string when an update has no notes", () => {
+    const notes = `## Fixes
+
+- Old fix
+`;
+
+    expect(diffReleaseNotes(notes, notes)).toBe("");
+  });
+
+  it("treats every note as new when there is no previous changelog", () => {
+    const current = `## Fixes
+
+- New fix
+`;
+
+    expect(diffReleaseNotes("", current)).toBe(current);
   });
 });

@@ -108,6 +108,52 @@ describe("OpenCode pairing", () => {
       new Headers(transport.mock.calls[0][1]?.headers).has("authorization"),
     ).toBe(false);
   });
+
+  it("reads OpenCode from the combined bridge QR", () => {
+    expect(
+      parseOpenCodePairingLink(
+        JSON.stringify({
+          v: 1,
+          type: "mobile-agent-acp-pair",
+          bridges: [
+            {
+              id: "antigravity",
+              url: "http://192.168.1.20:7801",
+              code: "abcdefghijklmnop",
+            },
+          ],
+          opencode: {
+            url: "http://192.168.1.20:49374",
+            code: "oc_123456789",
+          },
+        }),
+        { allowAddressOverride: true },
+      ),
+    ).toEqual({
+      url: "http://192.168.1.20:49374",
+      code: "oc_123456789",
+    });
+  });
+
+  it("rejects a combined QR without a usable OpenCode entry", () => {
+    expect(() =>
+      parseOpenCodePairingLink(
+        JSON.stringify({
+          v: 1,
+          type: "mobile-agent-acp-pair",
+          bridges: [
+            {
+              id: "antigravity",
+              url: "http://192.168.1.20:7801",
+              code: "abcdefghijklmnop",
+            },
+          ],
+          opencode: { url: "http://0.0.0.0:49374", code: "oc_123456789" },
+        }),
+        { allowAddressOverride: true },
+      ),
+    ).toThrow();
+  });
 });
 
 describe("OpenCode connection security", () => {

@@ -21,6 +21,7 @@ import {
 import {
   parseAcpPairingPayload,
   redeemAcpPairing,
+  resolveAcpPairingLink,
   type AcpPairingEntry,
   type AcpPairingPayload,
 } from "@/modules/harnesses/acp-pairing";
@@ -35,6 +36,7 @@ import {
   saveAcpConnection,
   type SavedAcpConnection,
 } from "@/modules/harnesses/acp-storage";
+import { redeemOpenCodePairing } from "@/modules/harnesses/opencode-pairing";
 
 function initialConnection(): SavedAcpConnection {
   return {
@@ -92,9 +94,11 @@ function pairErrorMessage(result: PairResult, aborted: boolean): string {
 export function AcpConnectionForm({
   profile,
   onConnected,
+  onOpenCodePaired,
 }: {
   profile: AcpHarnessProfile;
   onConnected: () => void;
+  onOpenCodePaired?: () => void;
 }) {
   const [connection, setConnection] = useState<SavedAcpConnection>(() =>
     initialConnection(),
@@ -104,6 +108,7 @@ export function AcpConnectionForm({
   const [mode, setMode] = useState<"qr" | "manual">("qr");
   const [pairing, setPairing] = useState<AcpPairingPayload | null>(null);
   const [pairingUrls, setPairingUrls] = useState<Record<string, string>>({});
+  const [pairingLink, setPairingLink] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [foreground, setForeground] = useState(
     AppState.currentState === "active",
@@ -344,6 +349,19 @@ export function AcpConnectionForm({
 
     if (!mounted.current) return;
 
+    let opencodeError: Error | null = null;
+    if (payload.opencode && !controller.signal.aborted) {
+      try {
+        await redeemOpenCodePairing(payload.opencode, {
+          signal: controller.signal,
+        });
+        onOpenCodePaired?.();
+      } catch (cause) {
+        opencodeError =
+          cause instanceof Error ? cause : new Error("Pairing failed.");
+      }
+    }
+
     const own = results.find((result) => result.profile.id === profile.id);
     const failures = results.filter((result) => result.error);
 
@@ -372,11 +390,53 @@ export function AcpConnectionForm({
     if (mounted.current) setBusy(false);
     if (own?.error) return;
 
+    const problems: string[] = [];
     if (failures.length > 0) {
       const labels = failures.map((result) => result.profile.label).join(", ");
-      setError(
-        `Paired ${profile.label}. The ${labels} bridge could not be verified; open its connection settings to retry.`,
+      problems.push(
+        `The ${labels} bridge could not be verified; open its connection settings to retry.`,
       );
+    }
+    if (opencodeError) {
+      problems.push(
+        `OpenCode could not be paired: ${opencodeError.message}`,
+      );
+    }
+    if (problems.length > 0) {
+      setError(`Paired ${profile.label}. ${problems.join(" ")}`);
+    }
+  }
+
+  async function pairFromLink(value: string) {
+    if (!value.trim() || request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setBusy(true);
+    setError(null);
+    try {
+      const payload = await resolveAcpPairingLink(value, {
+        signal: controller.signal,
+      });
+      request.current = null;
+      if (!mounted.current) return;
+      setBusy(false);
+      await pairFromQr(payload);
+    } catch (cause) {
+      if (!mounted.current) return;
+      if (controller.signal.aborted) {
+        setError(
+          "Opening the pairing link timed out. Check the bridge address and try again.",
+        );
+      } else {
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : "Could not open the pairing link.",
+        );
+      }
+    } finally {
+      if (request.current === controller) request.current = null;
+      if (mounted.current) setBusy(false);
     }
   }
 
@@ -540,6 +600,26 @@ export function AcpConnectionForm({
         ) : (
           <>
             <Text className="font-sans text-sm text-foreground dark:text-foreground-dark">
+              Pairing link
+            </Text>
+            <Input
+              value={pairingLink}
+              disabled={loading || busy}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              placeholder={`Paste the link printed by npx mabridge`}
+              onChangeText={(value) => {
+                setPairingLink(value);
+                setError(null);
+              }}
+            />
+            <Text className="font-sans text-xs text-muted-foreground dark:text-muted-foreground-dark">
+              The link carries one-time codes for every harness on the bridge,
+              including OpenCode. Tap Connect to fill in URLs and tokens
+              automatically, or scan the QR instead.
+            </Text>
+            <Text className="font-sans text-sm text-foreground dark:text-foreground-dark">
               Bridge URL
             </Text>
             <Input
@@ -650,6 +730,8 @@ export function AcpConnectionForm({
           disabled={footerDisabled}
           onPress={() => {
             if (mode === "qr" && pairing) void pairFromQr(pairing);
+            else if (mode === "manual" && pairingLink.trim())
+              void pairFromLink(pairingLink);
             else void connect();
           }}
         >

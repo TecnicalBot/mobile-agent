@@ -68,7 +68,7 @@ describe("ACP harness bridge manifest", () => {
     }
   });
 
-  it("ships a launcher and installer URL for every profile", async () => {
+  it("ships a launcher and installer check for every profile", async () => {
     const installSource = await readFile(
       fileURLToPath(new URL("../tools/install.sh", import.meta.url)),
       "utf8",
@@ -84,8 +84,10 @@ describe("ACP harness bridge manifest", () => {
       expect(launcher.toLowerCase(), profile.id).toContain(
         profile.id.replace(/-/g, "_"),
       );
+      // The installer no longer prints one URL per bridge; it detects each
+      // harness command and sends everyone to `mabridge` for the QR instead.
       expect(installSource, profile.id).toContain(
-        `http://$lan_ip:${profile.defaultPort}`,
+        `"${BRIDGE_PROFILES[profile.id].defaultCommand}"`,
       );
     }
   });

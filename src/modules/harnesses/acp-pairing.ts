@@ -18,6 +18,15 @@ export type AcpPairingEntry = {
   code: string;
 };
 
+/**
+ * OpenCode keeps its own one-time-code flow (`opencode pair`). The bridge folds
+ * that code into the same payload so one scan or link configures it too.
+ */
+export type AcpPairingOpenCode = {
+  url: string;
+  code: string;
+};
+
 export type AcpPairingPayload = {
   v: 1;
   type: typeof ACP_PAIRING_TYPE;
@@ -25,6 +34,7 @@ export type AcpPairingPayload = {
   issuedAt?: number;
   expiresAt?: number;
   bridges: AcpPairingEntry[];
+  opencode?: AcpPairingOpenCode;
 };
 
 const HARNESS_IDS = new Set<AcpHarnessID>(
@@ -117,6 +127,28 @@ export function parseAcpPairingPayload(
       ? payload.name.trim().slice(0, 120)
       : undefined;
 
+  let opencode: AcpPairingOpenCode | undefined;
+  if (payload.opencode !== undefined) {
+    if (
+      !payload.opencode ||
+      typeof payload.opencode !== "object" ||
+      Array.isArray(payload.opencode)
+    ) {
+      throw new Error("The pairing QR has an invalid OpenCode entry.");
+    }
+    const entry = payload.opencode as Record<string, unknown>;
+    if (typeof entry.url !== "string" || !entry.url.trim()) {
+      throw new Error("The pairing QR has a missing OpenCode URL.");
+    }
+    if (typeof entry.code !== "string" || !PAIRING_CODE.test(entry.code)) {
+      throw new Error("The pairing QR has an invalid OpenCode code.");
+    }
+    opencode = {
+      url: normalizeAcpUrl(entry.url, { allowInsecureLan: true }),
+      code: entry.code,
+    };
+  }
+
   return {
     v: 1,
     type: ACP_PAIRING_TYPE,
@@ -126,7 +158,57 @@ export function parseAcpPairingPayload(
       : {}),
     ...(expiresAt ? { expiresAt } : {}),
     bridges,
+    ...(opencode ? { opencode } : {}),
   };
+}
+
+/**
+ * Resolve either a raw QR payload or the short pairing link printed by the
+ * bridge. Manifest links are fetched once; the bridge serves them without the
+ * long-lived token and invalidates them on first use.
+ */
+export async function resolveAcpPairingLink(
+  value: string,
+  options?: {
+    now?: number;
+    signal?: AbortSignal;
+    transport?: typeof globalThis.fetch;
+  },
+): Promise<AcpPairingPayload> {
+  const input = value.trim();
+  if (input.startsWith("{")) return parseAcpPairingPayload(input, options);
+
+  let url: URL;
+  try {
+    url = new URL(input);
+  } catch {
+    throw new Error("Paste the pairing link printed by `npx mabridge`.");
+  }
+
+  // Previous bridge versions embedded the payload in the fragment. Keep
+  // accepting it so an older link is not a dead end.
+  if (url.hash.startsWith("#pair=")) {
+    const decoded = decodeURIComponent(url.hash.slice("#pair=".length));
+    return parseAcpPairingPayload(decoded, options);
+  }
+
+  if (!/\/pair\/manifest\/[A-Za-z0-9_-]+\/?$/.test(url.pathname)) {
+    throw new Error("Paste the pairing link printed by `npx mabridge`.");
+  }
+
+  const transport =
+    options?.transport ?? (expoFetch as typeof globalThis.fetch);
+  const response = await transport(url.toString(), {
+    redirect: "error",
+    signal: options?.signal,
+  });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    throw new Error(
+      `This pairing link is invalid or expired. Run \`npx mabridge\` again for a fresh one.${detail ? ` (${detail.slice(0, 200)})` : ""}`,
+    );
+  }
+  return parseAcpPairingPayload(JSON.stringify(await response.json()), options);
 }
 
 /**

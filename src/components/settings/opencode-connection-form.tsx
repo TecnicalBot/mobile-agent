@@ -18,6 +18,7 @@ import {
   normalizeOpenCodeUrl,
   parseOpenCodePairingLink,
 } from "@/modules/harnesses/opencode";
+import { resolveOpenCodePairingLink } from "@/modules/harnesses/opencode-pairing";
 import {
   loadOpenCodeConnection,
   saveOpenCodeConnection,
@@ -101,8 +102,41 @@ export function OpenCodeConnectionForm({
   async function connect() {
     if (request.current) return;
     const direct = mode === "manual" && manualMode === "server";
-    if (!direct && !pairing && !redeemed) return;
-    const rawUrl = direct ? connection.url : endpointUrl;
+
+    // The combined bridge link carries OpenCode's one-time code alongside the
+    // ACP bridges. Resolve it before the normal pairing/verification flow.
+    let resolvedPairing = pairing;
+    if (
+      !direct &&
+      !resolvedPairing &&
+      !redeemed &&
+      pastedLink.trim() &&
+      pastedLink.trim().startsWith("http")
+    ) {
+      setBusy(true);
+      setError(null);
+      try {
+        resolvedPairing = await resolveOpenCodePairingLink(pastedLink, {
+          signal: AbortSignal.timeout(15000),
+        });
+        setPairing(resolvedPairing);
+        setPairingServerUrl(resolvedPairing.url);
+      } catch (cause) {
+        setBusy(false);
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : "Could not open the pairing link.",
+        );
+        return;
+      }
+      setBusy(false);
+    }
+
+    if (!direct && !resolvedPairing && !redeemed) return;
+    const rawUrl = direct
+      ? connection.url
+      : (resolvedPairing?.url ?? endpointUrl);
     if (!rawUrl.trim()) {
       setError("Enter the OpenCode server URL.");
       return;
@@ -120,7 +154,7 @@ export function OpenCodeConnectionForm({
     setError(null);
     const timeout = setTimeout(() => controller.abort(), 15000);
     let phase: "pair" | "verify" | "save" =
-      !direct && pairing && !redeemed ? "pair" : "verify";
+      !direct && resolvedPairing && !redeemed ? "pair" : "verify";
     try {
       const username = connection.username.trim() || "opencode";
       let next: SavedOpenCodeConnection = direct
@@ -139,14 +173,14 @@ export function OpenCodeConnectionForm({
                 : undefined,
           }
         : { ...connection, url: validatedUrl, allowInsecureLan };
-      if (!direct && pairing && !redeemed) {
+      if (!direct && resolvedPairing && !redeemed) {
         const url = validatedUrl;
         const api = makeOpenCodeClient(
           { ...EMPTY, url, allowInsecureLan },
           expoFetch as typeof globalThis.fetch,
         );
         const session = await api.server.connect(
-          { code: pairing.code },
+          { code: resolvedPairing.code },
           { signal: controller.signal },
         );
         next = {

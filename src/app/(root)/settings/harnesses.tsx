@@ -412,6 +412,9 @@ export default function SettingsHarnessesScreen() {
                     onConnected={() => {
                       void controller.connect().then(() => setPage(0));
                     }}
+                    onOpenCodePaired={() => {
+                      void harness.harnesses.opencode.connect();
+                    }}
                   />
                 )
               ) : null}

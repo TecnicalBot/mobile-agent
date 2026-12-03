@@ -1,6 +1,6 @@
 {
   "name": "mabridge",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Connect Mobile Agent to OpenCode, Claude, Codex, Gemini, and other host AI harnesses over a local bridge.",
   "type": "module",
   "bin": {

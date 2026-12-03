@@ -66,8 +66,8 @@ Console authentication.
 ## Install without cloning
 
 The easiest path does not clone the repository. The installer downloads the
-single-file bridge, creates the shared token, adds a short `mabridge` command,
-and installs the optional terminal QR renderer:
+single-file bridge, creates the shared token, and adds a short `mabridge`
+command:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/tecnicalbot/mobile-agent/main/tools/install.sh | sh
@@ -84,6 +84,7 @@ Useful variants:
 ```bash
 mabridge --no-pair          # print the URLs/token instead of a QR
 mabridge --only claude      # start only Claude
+mabridge --remote           # expose through a Cloudflare HTTPS tunnel
 mabridge --update           # refresh bridge.mjs later
 ```
 
@@ -103,10 +104,9 @@ node mobile-agent-bridge.mjs --harness claude --lan --pair
 ```
 
 The downloaded file contains every harness profile, the shared token logic,
-pairing endpoints, and the upload endpoint. The QR renderer is optional; without
-`qrcode-terminal`, `--pair` prints the pairing payload for the installer-managed
-command instead of drawing a QR. Repo contributors can keep using the launchers
-below.
+pairing endpoints, and the upload endpoint. The terminal QR renderer is built in,
+so pairing needs no extra npm package. Repo contributors can keep using the
+launchers below.
 
 ## Run every harness
 

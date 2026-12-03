@@ -76,6 +76,30 @@ function parsePairingJson(value: string): { url: string; code: string } | null {
   return { url: candidates[0].url, code: record.code };
 }
 
+/** The combined bridge QR carries OpenCode alongside the ACP bridges. */
+function parseCombinedOpenCode(value: string): { url: string; code: string } | null {
+  let payload: unknown;
+  try {
+    payload = JSON.parse(value);
+  } catch {
+    return null;
+  }
+  if (!payload || typeof payload !== "object" || Array.isArray(payload))
+    return null;
+  const record = payload as Record<string, unknown>;
+  if (record.type !== "mobile-agent-acp-pair" || !record.opencode)
+    return null;
+  if (typeof record.opencode !== "object" || Array.isArray(record.opencode))
+    return null;
+  const entry = record.opencode as Record<string, unknown>;
+  if (typeof entry.code !== "string" || !PAIRING_CODE.test(entry.code))
+    return null;
+  if (typeof entry.url !== "string") return null;
+  const candidate = pairingCandidate(entry.url);
+  if (!candidate) return null;
+  return { url: candidate.url, code: entry.code };
+}
+
 /** A scanned QR is untrusted input: only accept OpenCode's pairing payloads. */
 export function parseOpenCodePairingLink(
   value: string,
@@ -86,6 +110,15 @@ export function parseOpenCodePairingLink(
 } {
   const input = value.trim();
   if (input.startsWith("{")) {
+    const combined = parseCombinedOpenCode(input);
+    if (combined) {
+      return {
+        url: options?.allowAddressOverride
+          ? combined.url
+          : normalizeOpenCodeUrl(combined.url),
+        code: combined.code,
+      };
+    }
     const payload = parsePairingJson(input);
     if (!payload)
       throw new Error(

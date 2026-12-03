@@ -4,6 +4,7 @@ import {
   ACP_PAIRING_TYPE,
   parseAcpPairingPayload,
   redeemAcpPairing,
+  resolveAcpPairingLink,
   type AcpPairingEntry,
 } from "./acp-pairing";
 
@@ -120,6 +121,75 @@ describe("ACP pairing QR payloads", () => {
         }),
       ),
     ).toThrow(/HTTPS/);
+  });
+
+  it("parses the optional OpenCode entry from a combined payload", () => {
+    const parsed = parseAcpPairingPayload(
+      payload({
+        opencode: {
+          url: "http://192.168.1.20:49374",
+          code: "abcdefghijklmnopqrstuvwx",
+        },
+      }),
+    );
+    expect(parsed.opencode).toEqual({
+      url: "http://192.168.1.20:49374",
+      code: "abcdefghijklmnopqrstuvwx",
+    });
+  });
+
+  it("rejects an invalid OpenCode entry", () => {
+    expect(() =>
+      parseAcpPairingPayload(
+        payload({ opencode: { url: "http://192.168.1.20:49374", code: "" } }),
+      ),
+    ).toThrow(/OpenCode code/i);
+    expect(() =>
+      parseAcpPairingPayload(
+        payload({ opencode: { url: "http://example.com:49374", code: "abcdefgh" } }),
+      ),
+    ).toThrow(/HTTPS/);
+  });
+});
+
+describe("ACP pairing links", () => {
+  it("fetches a short manifest link once and returns the payload", async () => {
+    const transport = vi.fn(
+      async () =>
+        new Response(payload(), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    const parsed = await resolveAcpPairingLink(
+      "http://192.168.1.20:7801/pair/manifest/abc123",
+      { transport: transport as never },
+    );
+    expect(parsed.bridges).toHaveLength(2);
+    expect(transport).toHaveBeenCalledWith(
+      "http://192.168.1.20:7801/pair/manifest/abc123",
+      expect.objectContaining({ redirect: "error" }),
+    );
+  });
+
+  it("still accepts the previous fragment payload", async () => {
+    const link = `http://192.168.1.20:7801/#pair=${encodeURIComponent(payload())}`;
+    await expect(resolveAcpPairingLink(link)).resolves.toMatchObject({
+      type: ACP_PAIRING_TYPE,
+    });
+  });
+
+  it("surfaces an expired or invalid manifest link", async () => {
+    const transport = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ error: "expired" }), { status: 401 }),
+    );
+    await expect(
+      resolveAcpPairingLink(
+        "http://192.168.1.20:7801/pair/manifest/abc123",
+        { transport: transport as never },
+      ),
+    ).rejects.toThrow(/invalid or expired/i);
   });
 });
 

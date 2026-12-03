@@ -14,14 +14,9 @@ MAB_TOKEN_FILE="${MOBILE_AGENT_BRIDGE_TOKEN_FILE:-${XDG_CONFIG_HOME:-$HOME/.conf
 MAB_NODE_MIN_MAJOR="${MAB_NODE_MIN_MAJOR:-22}"
 MAB_NO_PATH="${MAB_NO_PATH:-0}"
 MAB_FORCE_NODE="${MAB_FORCE_NODE:-0}"
-MAB_SKIP_QR="${MAB_SKIP_QR:-0}"
 
 say() {
   printf '%s\n' "$*"
-}
-
-warn() {
-  printf '! %s\n' "$*" >&2
 }
 
 die() {
@@ -59,18 +54,6 @@ download_stdout() {
     wget -q -t 3 -T 30 -O - "$url"
   else
     die "curl or wget is required to download Node.js."
-  fi
-}
-
-run_with_timeout() {
-  seconds="$1"
-  shift
-  if have timeout; then
-    timeout "$seconds" "$@"
-  elif have gtimeout; then
-    gtimeout "$seconds" "$@"
-  else
-    "$@"
   fi
 }
 
@@ -185,38 +168,11 @@ fi
 
 say "Using Node.js $("$NODE_BIN" --version) ($NODE_BIN)"
 
-NODE_NPM=""
-if [ -x "$NODE_DIR/bin/npm" ]; then
-  NODE_NPM="$NODE_DIR/bin/npm"
-elif have npm; then
-  NODE_NPM=$(command -v npm)
-fi
-
 # Download the single-file bridge.
 mkdir -p "$MAB_HOME"
 say "Downloading the bridge..."
 download "$MAB_BRIDGE_URL" "$MAB_HOME/bridge.mjs"
 [ -s "$MAB_HOME/bridge.mjs" ] || die "The bridge download was empty."
-
-# The bridge has no required npm dependencies. This tiny optional package only
-# renders the terminal pairing QR; without it, the bridge prints the payload.
-if [ "$MAB_SKIP_QR" != "1" ]; then
-  if [ -d "$MAB_HOME/node_modules/qrcode-terminal" ]; then
-    say "QR renderer already installed."
-  elif [ -n "$NODE_NPM" ]; then
-    # Cap the optional step so a slow registry cannot make the installer look
-    # stuck. The bridge is fully usable without this package.
-    say "Installing the optional QR renderer (up to 60 seconds)..."
-    if ! run_with_timeout 60 "$NODE_NPM" install --prefix "$MAB_HOME" \
-      --no-save --no-package-lock --no-audit --no-fund \
-      --fetch-timeout=20000 --fetch-retries=1 --loglevel=error \
-      qrcode-terminal@0.12.0; then
-      warn "Skipped qrcode-terminal. Pairing will print a text payload instead."
-    fi
-  else
-    warn "npm was not found. Pairing will print a text payload instead of a QR."
-  fi
-fi
 
 # Create or reuse the shared token.
 token_dir=$(dirname "$MAB_TOKEN_FILE")
@@ -231,8 +187,6 @@ if [ ! -s "$MAB_TOKEN_FILE" ]; then
   fi
   [ -n "$token" ] || die "Could not generate a bridge token."
   printf '%s\n' "$token" > "$MAB_TOKEN_FILE"
-else
-  token=$(tr -d '\r\n' < "$MAB_TOKEN_FILE")
 fi
 chmod 600 "$MAB_TOKEN_FILE" 2>/dev/null || true
 umask "$old_umask"
@@ -284,7 +238,7 @@ want_lan=1
 want_pair=1
 for arg in "\$@"; do
   case "\$arg" in
-    --host|--lan) want_lan=0 ;;
+    --host|--lan|--remote) want_lan=0 ;;
     --no-pair) want_pair=0 ;;
     --pair) want_pair=0 ;;
   esac
@@ -328,104 +282,57 @@ if [ "$MAB_NO_PATH" != "1" ]; then
   esac
 fi
 
-# Resolve the address a phone on the same network should use. The bridge does
-# this too, but the installer prints the manual URLs before the bridge starts.
-lan_ip=$("$NODE_BIN" -e '
-const os = require("node:os");
-const candidates = [];
-for (const addresses of Object.values(os.networkInterfaces())) {
-  for (const item of addresses || []) {
-    const family = String(item.family);
-    if (family !== "IPv4" && family !== "4") continue;
-    if (item.internal || !item.address) continue;
-    candidates.push({ name: item.name || "", address: item.address });
-  }
-}
-const isPrivate = (address) => {
-  const parts = address.split(".").map(Number);
-  if (parts.length !== 4) return false;
-  const [a, b] = parts;
-  return a === 10 || (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
-};
-const preferred = candidates.filter((item) => isPrivate(item.address));
-const pool = preferred.length > 0 ? preferred : candidates;
-pool.sort((left, right) => {
-  const rank = (item) => {
-    if (/^(wlan|ap|swlan|eth|en\d|enp|eno)/i.test(item.name)) return 0;
-    if (/^(tun|ppp|wg|utun|tailscale)/i.test(item.name)) return 2;
-    if (/^(docker|veth|br-|virbr|vmnet)/i.test(item.name)) return 3;
-    return 1;
-  };
-  return rank(left) - rank(right);
-});
-console.log(pool[0]?.address || "127.0.0.1");
-' 2>/dev/null || printf '127.0.0.1')
-[ -n "$lan_ip" ] || lan_ip=127.0.0.1
-
 say ""
-say "Installed."
-say "  command: mabridge"
-say "  bridge:  $MAB_HOME/bridge.mjs"
-say "  token:   $MAB_TOKEN_FILE"
+say "Installed Mobile Agent bridge."
+say "  command  mabridge"
+say "  bridge   $MAB_HOME/bridge.mjs"
+say "  token    $MAB_TOKEN_FILE"
 say ""
 have_any=0
+found_labels=""
+missing_labels=""
 check_harness() {
   label=$1
   command=$2
   fallback=$3
-  hint=$4
-  found=""
+  found_path=""
   if have "$command"; then
-    found=$(command -v "$command")
+    found_path=$(command -v "$command")
   elif [ -n "$fallback" ] && have "$fallback"; then
-    found=$(command -v "$fallback")
+    found_path=$(command -v "$fallback")
   fi
-  if [ -n "$found" ]; then
+  if [ -n "$found_path" ]; then
     have_any=1
-    say "✓ $label: $found"
+    found_labels="${found_labels}${found_labels:+, }$label"
   else
-    warn "$label not found. $hint"
+    missing_labels="${missing_labels}${missing_labels:+, }$label"
   fi
 }
 
-check_harness "Antigravity" "agy" "" "Install it, then run: agy acp --login"
-check_harness "Claude" "claude-agent-acp" "" "Install: npm install -g @agentclientprotocol/claude-agent-acp"
-check_harness "Codex" "codex-acp" "" "Install: npm install -g @agentclientprotocol/codex-acp"
-check_harness "Gemini CLI" "gemini" "" "Install Gemini CLI, then run: gemini --acp"
-check_harness "Qwen Code" "qwen" "" "Install Qwen Code, then run: qwen --acp"
-check_harness "Kimi Code" "kimi" "" "Install Kimi Code CLI, then run: kimi acp"
-check_harness "GitHub Copilot" "copilot" "" "Install GitHub Copilot CLI, then run: copilot --acp --stdio"
-check_harness "Goose" "goose" "" "Install Goose, then run: goose acp"
-check_harness "Cursor" "agent" "cursor-agent" "Install the Cursor CLI (agent or cursor-agent), then run: agent acp"
-check_harness "Kiro" "kiro-cli" "" "Install Kiro CLI, then run: kiro-cli acp"
-check_harness "Mistral Vibe" "vibe-acp" "" "Install: uv tool install mistral-vibe"
+check_harness "Antigravity" "agy" ""
+check_harness "Claude" "claude-agent-acp" ""
+check_harness "Codex" "codex-acp" ""
+check_harness "Gemini CLI" "gemini" ""
+check_harness "Qwen Code" "qwen" ""
+check_harness "Kimi Code" "kimi" ""
+check_harness "GitHub Copilot" "copilot" ""
+check_harness "Goose" "goose" ""
+check_harness "Cursor" "agent" "cursor-agent"
+check_harness "Kiro" "kiro-cli" ""
+check_harness "Mistral Vibe" "vibe-acp" ""
 
 say ""
 if [ "$have_any" -eq 1 ]; then
-  say "Start your installed harnesses on the LAN and print a pairing QR:"
+  say "Found: $found_labels"
+  say ""
+  say 'Run `mabridge` to start them and show a pairing QR.'
+  say "Open Settings → Harnesses in the app and scan it. The code expires in 5 minutes."
+  say 'From another network, use `mabridge --remote` (needs cloudflared).'
 else
-  say "No harness CLI is installed yet. Install one of the above, then start:"
+  say "No harness CLI found yet."
+  say "Install one of: $missing_labels"
+  say 'Then run `mabridge`. See the project README for install commands.'
 fi
-say "  mabridge"
-say "The bridge keeps running in the foreground; press Ctrl+C to stop it."
 say ""
-say "Open Settings → Harnesses in the mobile app and scan the QR."
-say "The code is single-use and expires in 5 minutes."
-say "Use --no-pair to skip the QR, or add the URLs manually:"
-say "  Antigravity:     http://$lan_ip:7801"
-say "  Claude:          http://$lan_ip:7802"
-say "  Codex:           http://$lan_ip:7803"
-say "  Gemini CLI:      http://$lan_ip:7804"
-say "  Qwen Code:       http://$lan_ip:7805"
-say "  Kimi Code:       http://$lan_ip:7806"
-say "  GitHub Copilot:  http://$lan_ip:7807"
-say "  Goose:           http://$lan_ip:7808"
-say "  Cursor:          http://$lan_ip:7809"
-say "  Kiro:            http://$lan_ip:7810"
-say "  Mistral Vibe:    http://$lan_ip:7811"
-say "Only installed harnesses are started by mabridge."
-say "  Token:           $token"
-say ""
-say "Already have Node.js 20+? Skip the install with: npx mabridge"
+say "Already have Node.js 20+? Skip the installer with: npx mabridge"
 say "Update later with: mabridge --update"

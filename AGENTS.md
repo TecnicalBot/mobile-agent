@@ -1,3 +1,44 @@
-# Expo HAS CHANGED
+# Mobile Agent — agent notes
 
-Read the exact versioned docs at https://docs.expo.dev/versions/v57.0.0/ before writing any code.
+## Stack and setup
+
+- Expo SDK 57 (React Native 0.86, React 19.2, Expo Router, NativeWind 4, React Compiler). Read the exact versioned docs at https://docs.expo.dev/versions/v57.0.0/ before writing Expo/native code — APIs differ from older Expo versions.
+- Use pnpm 10.29.2 and Node 22. Run `pnpm install --frozen-lockfile`; do not use npm/yarn.
+- `postinstall` patches `node_modules/ai` for Hermes/AI SDK telemetry, and `patches/` + `pnpm.patchedDependencies` patch other packages. Do not remove or skip these when changing dependencies.
+- Root `modules/` are local Expo native modules; `src/modules/` is TypeScript app logic. `android/` and `ios/` are generated and gitignored — make native changes in `modules/<name>/android` or Expo config plugins in `plugins/`, not in generated native projects.
+- `plugins/` are Expo config plugins (prebuild/native config). User-facing runtime plugins live in `src/modules/plugins` and `catalog/plugins/`.
+
+## Commands
+
+```bash
+pnpm start                 # Expo/Metro dev server
+pnpm android               # expo run:android
+pnpm test                  # full Vitest suite (CI)
+pnpm exec vitest run src/modules/chat/__tests__/tool-summary.test.ts  # single test
+pnpm lint                  # expo lint
+pnpm catalog:verify        # network: validates Hugging Face sizes/hashes (CI)
+pnpm bridges -- --lan --pair
+./scripts/eas-build-local.sh dev|prod  # resource-capped local APK build
+```
+
+- CI runs only `pnpm test` and `pnpm catalog:verify`; lint and typecheck are not CI gates.
+- `pnpm lint` currently exits 0 with warnings. `pnpm exec tsc --noEmit` currently has a pre-existing error in `src/modules/on-device/catalog.ts`; don't treat unrelated typecheck failures as regressions.
+- Vitest runs in a Node environment with the `@` alias. Keep testable logic pure and mock native/Expo modules explicitly; there is no React Native test renderer.
+
+## Code map
+
+- `index.js` must keep the scheduler headless registration before `expo-router/entry`; it lets native alarms run the scheduler in a killed app process.
+- Routes are in `src/app/`. Run orchestration and most DB side effects are in `src/providers/app-state/` (especially `agent-run.ts`), with hooks in `src/hooks/`.
+- Providers/models: `src/modules/providers/`; AI SDK runtime: `src/modules/runtime/` (`drivers/ai-sdk-runtime.ts`).
+- Database is Expo SQLite + Drizzle schema (`src/core/db/schema.ts`). Migrations are hand-written in `src/core/db/migrations.ts`: add a new `currentVersion === N` block, bump `DATABASE_VERSION`, and keep the fresh-install/repair schema in sync. Drizzle is a type layer here, not a migration generator.
+- New built-in agent tools need registration in `src/modules/tools/workspace-tools.ts`, a `BuiltInToolKey`/settings entry in `src/modules/config/built-in-tools.ts` and `src/core/types/app-state.ts`, and a family mapping in `src/modules/tools/families.ts` when optional.
+- ACP harness profiles are duplicated between `src/modules/harnesses/acp-profile.ts` and `tools/acp-bridge/bridge.mjs`. A new harness also needs `tools/<id>-bridge/bridge.mjs` and an installer entry; `scripts/harness-manifest.test.mjs` enforces sync.
+- Video export is split between the JS pipeline in `src/modules/preview/` and the native encoder in `modules/html-video-export/`. Read `docs/remote-render.md` before changing render backends, cache keys, segmentation, or concat order.
+- UI styling uses NativeWind `className` with semantic tokens (`bg-card`, `text-foreground`, `border-border`, and `*-dark` variants) defined in `tailwind.config.js` / `src/constants/theme-tokens.js`; spacing tokens are `sp-*`.
+
+## Content, OTA, and release behavior
+
+- `catalog/*.json` is fetched from GitHub `main` at runtime with a 30-minute cache and a bundled fallback. Catalog-only changes need no app rebuild/OTA after merge; keep the schema `version` stable unless the app already parses the new version.
+- `catalog/on-device-models.json` and `catalog/voice-models.json` pin exact `sizeBytes`/`sha256`. Run `pnpm catalog:verify` after changing them; stale values make downloads fail safely.
+- OTA is for JS-only changes. Any change to `package.json`, `app.json`, `eas.json`, `plugins/`, `modules/`, `android/`, or `ios/` skips OTA and needs a new build. Changes only under `catalog/`, `tools/`, `.github/`, or `*.md` also skip OTA because they are not in the JS bundle.
+- `.release-notes.md` is the release-note source. The Android release workflow triggers when the `package.json` version differs from the latest `v*` tag; OTA embeds only that push's note delta.

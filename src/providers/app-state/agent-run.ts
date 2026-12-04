@@ -78,6 +78,10 @@ import {
   type AnnouncementRequest,
 } from "@/modules/tools/built-in/announce-when-done";
 import { detectExplicitAnnouncementRequest } from "@/modules/notifications/announcement-policy";
+import {
+  buildInitPrompt,
+  parseInitCommandInput,
+} from "@/modules/chat/init-command";
 import { createDownloadFileTool } from "@/modules/tools/built-in/download-file";
 import { createScheduleTools } from "@/modules/tools/built-in/schedules";
 import { createSkillTools } from "@/modules/tools/built-in/skill-tools";
@@ -680,6 +684,7 @@ export async function executeClaimedAgentRun(
     (message) => message.id === run.userMessageId,
   );
   const manualCompaction = run.input.trim().toLowerCase() === "/compact";
+  const initCommand = parseInitCommandInput(run.input);
 
   if (!assistantMessage) {
     const orphanedMessage = persistedMessages.find(
@@ -1720,6 +1725,32 @@ export async function executeClaimedAgentRun(
             : undefined;
         })()
       : undefined;
+    if (initCommand) {
+      const folderTools = builtInRuntimeTools;
+      const hasFolderTool = (name: string) =>
+        Boolean(folderTools && name in folderTools);
+      const initError =
+        run.fileContextSource !== "external-folder"
+          ? "Pick a folder for this chat before running /init."
+          : isPlanMode
+            ? "Switch to the Build agent before running /init."
+            : !hasFolderTool("createFile") ||
+                !hasFolderTool("read") ||
+                !hasFolderTool("write")
+              ? "AGENTS.md needs the folder file tools (read, createFile, write). Enable tools for this model and turn on those folder tools in Settings → Tools, then try again."
+              : null;
+
+      if (initError) {
+        await failAssistantMessage(assistantMessage, initError);
+        await safeUpdateRunRecord(run.id, {
+          completedAt: new Date().toISOString(),
+          lastError: initError,
+          status: "failed",
+        });
+        runRegistry.clear(runId);
+        return;
+      }
+    }
     mcpRuntime =
       runtimeSupportsTools && runMcpServers.length > 0
          ? await createMcpRuntimeTools({
@@ -2096,6 +2127,15 @@ export async function executeClaimedAgentRun(
 
     if (selectedFilesContext) {
       appendContextToLatestUserMessage(runtimeMessages, selectedFilesContext);
+    }
+    if (initCommand) {
+      appendContextToLatestUserMessage(
+        runtimeMessages,
+        buildInitPrompt({
+          folderName: externalFolderSession?.displayName ?? null,
+          focus: initCommand.focus,
+        }),
+      );
     }
     const skillsForPrompt = snapshotRef.current.skills.filter(
       (skill) => skill.enabled,

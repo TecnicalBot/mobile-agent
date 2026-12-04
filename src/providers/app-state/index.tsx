@@ -117,6 +117,7 @@ import {
     resolveConversationAgent,
 } from "@/modules/agents/registry";
 import { isPlanAgent } from "@/modules/agents/permissions";
+import { isInitCommandInput } from "@/modules/chat/init-command";
 import { parseToolModeCommand } from "@/modules/tools/tool-modes";
 import { normalizeToolFamilies } from "@/modules/tools/families";
 import {
@@ -5514,6 +5515,7 @@ Your output must be:
     const sendMessage = useCallback(async (input: SendMessageInput) => {
         const cleanContent = input.content.trim();
         const manualCompaction = cleanContent.toLowerCase() === "/compact";
+        const initCommand = isInitCommandInput(cleanContent);
         const selectedFileIds = Array.from(
             new Set(
                 (
@@ -5564,6 +5566,13 @@ Your output must be:
 
         const conversation =
             activeConversation ?? failSend("No active conversation available.");
+
+        // `/init` writes AGENTS.md into a real project folder. Reject it here
+        // as well as in the composer so schedules, saved prompts, and queued
+        // inputs cannot fall back to the shared workspace.
+        if (initCommand && fileContextSource !== "external-folder") {
+            failSend("Pick a folder for this chat before running /init.");
+        }
 
         // Tool-mode commands are conversation state, not prompts: persist the
         // family set for later turns and confirm in the transcript.
@@ -5652,6 +5661,9 @@ Your output must be:
             if (manualCompaction) {
                 failSend("Wait for the current response to finish, or stop it, before compacting.");
             }
+            if (initCommand) {
+                failSend("Wait for the current response to finish, or stop it, before running /init.");
+            }
             logMessageDebug("send-existing-run", {
                 conversationId: conversation.id,
                 existingRunId: existingRun.id,
@@ -5681,6 +5693,9 @@ Your output must be:
             snapshotRef.current,
             conversation.agentId,
         );
+        if (initCommand && isPlanAgent(conversationAgent)) {
+            failSend("Switch to the Build agent before running /init.");
+        }
         let model =
             currentModel ??
             failSend("No active model available. Configure a provider first.");

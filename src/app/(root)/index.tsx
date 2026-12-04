@@ -24,6 +24,7 @@ import {
   Paperclip,
   Plus,
   Server,
+  Sparkles,
   StopCircle,
   Trash2,
   Upload,
@@ -162,6 +163,11 @@ import { useHarness } from "@/providers/harness-state";
 import { useVoiceInput } from "@/hooks/use-voice-input";
 import { listPrimaryAgents, resolveAgent } from "@/modules/agents/registry";
 import { detectFolderIntent } from "@/modules/chat/folder-intent";
+import {
+  INIT_COMMAND,
+  INIT_COMMAND_LABEL,
+  parseInitCommandInput,
+} from "@/modules/chat/init-command";
 import {
   isToolModeCommandInput,
   TOOL_MODE_COMMANDS,
@@ -2483,6 +2489,55 @@ const ChatInput = memo(function ChatInput({
       }
       return;
     }
+    if (!harnessAgents && parseInitCommandInput(cleanPrompt)) {
+      if (loading) {
+        Alert.alert(
+          "Cannot initialize now",
+          "Wait for the response to finish, or stop it first.",
+        );
+        return;
+      }
+      if (!supportsTools) {
+        Alert.alert(
+          "Tools required",
+          "Switch to a tool-capable model before generating AGENTS.md.",
+        );
+        return;
+      }
+      if (conversationAgentName === "plan") {
+        Alert.alert(
+          "Switch to Build",
+          "Plan mode cannot write files. Choose the Build agent, then run /init again.",
+        );
+        return;
+      }
+      if (!currentExternalFolderSession) {
+        Alert.alert(
+          "Choose a folder first",
+          "Open the project folder for this chat, then run /init again.",
+        );
+        return;
+      }
+      sendingRef.current = true;
+      setPromptValue("");
+      KeyboardController.dismiss();
+      try {
+        await onSend({
+          content: cleanPrompt,
+          fileContextSource: "external-folder",
+          selectedFileIds: [],
+        });
+      } catch (error) {
+        setPromptValue(currentPrompt);
+        Alert.alert(
+          "Could not initialize project",
+          error instanceof Error ? error.message : String(error),
+        );
+      } finally {
+        sendingRef.current = false;
+      }
+      return;
+    }
     if (isToolModeCommandInput(cleanPrompt)) {
       // Mode commands change the conversation toolset; they never carry
       // attachments, and they stay usable while a run is streaming.
@@ -3018,6 +3073,61 @@ const ChatInput = memo(function ChatInput({
             ? "Manage compaction in OpenCode"
             : "Summarize context now · /compact",
         },
+        ...(harnessAgents
+          ? []
+          : [
+              {
+                id: "init-agents",
+                icon: <Sparkles color={theme.text} size={16} />,
+                label: INIT_COMMAND_LABEL,
+                onPress: () => {
+                  clearTriggerText();
+                  if (loading) {
+                    Alert.alert(
+                      "Cannot initialize now",
+                      "Wait for the response to finish, or stop it first.",
+                    );
+                    return;
+                  }
+                  if (!supportsTools) {
+                    Alert.alert(
+                      "Tools required",
+                      "Switch to a tool-capable model before generating AGENTS.md.",
+                    );
+                    return;
+                  }
+                  if (conversationAgentName === "plan") {
+                    Alert.alert(
+                      "Switch to Build",
+                      "Plan mode cannot write files. Choose the Build agent, then run /init again.",
+                    );
+                    return;
+                  }
+                  if (!currentExternalFolderSession) {
+                    Alert.alert(
+                      "Choose a folder first",
+                      "Open the project folder for this chat, then run /init again.",
+                    );
+                    return;
+                  }
+                  onSend({
+                    content: INIT_COMMAND,
+                    fileContextSource: "external-folder",
+                    selectedFileIds: [],
+                  }).catch((error: unknown) =>
+                    Alert.alert(
+                      "Could not initialize project",
+                      error instanceof Error ? error.message : String(error),
+                    ),
+                  );
+                },
+                subtitle: !supportsTools
+                  ? "Needs a tool-capable model · /init"
+                  : !currentExternalFolderSession
+                    ? "Pick a project folder first · /init"
+                    : "Create project instructions · /init",
+              },
+            ]),
         ...TOOL_MODE_COMMANDS.map((mode) => ({
           id: `tool-mode-${mode.id}`,
           icon:
@@ -3097,6 +3207,7 @@ const ChatInput = memo(function ChatInput({
       canSend,
       clearTriggerText,
       conversationAgentName,
+      currentExternalFolderSession,
       currentModelLabel,
       enabledMcpServers.length,
       harnessAgents,
@@ -3108,6 +3219,7 @@ const ChatInput = memo(function ChatInput({
       selectedSkills.length,
       onOpenContext,
       setPromptValue,
+      supportsTools,
       toolApprovalMode,
       theme.text,
     ],

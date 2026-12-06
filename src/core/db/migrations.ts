@@ -572,6 +572,9 @@ export async function migrateAppDatabase(db: SQLiteDatabase) {
       CREATE INDEX IF NOT EXISTS idx_messages_conversation_sequence
       ON messages(conversation_id, sequence);
 
+      CREATE INDEX IF NOT EXISTS idx_messages_status
+      ON messages(status);
+
       CREATE INDEX IF NOT EXISTS idx_conversations_updated_at
       ON conversations(updated_at DESC);
 

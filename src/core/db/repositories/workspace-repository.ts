@@ -1,5 +1,5 @@
 import * as Crypto from "expo-crypto";
-import { and, asc, desc, eq, inArray, ne, notLike } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne, notLike, sql } from "drizzle-orm";
 
 import { documentSections, workspaceFileConversations, workspaceFiles } from "@/core/db/schema";
 import { nowIso } from "@/core/db/repositories/shared";
@@ -75,8 +75,23 @@ export function createWorkspaceRepository(db: AppDatabase, conversationId?: stri
       return files;
     },
     async list() {
+      // Lists only need metadata. `source_markdown`/`source_spec` can hold an
+      // entire document body; read the row via getById when content is needed.
       return db
-        .select()
+        .select({
+          id: workspaceFiles.id,
+          displayName: workspaceFiles.displayName,
+          originalName: workspaceFiles.originalName,
+          mimeType: workspaceFiles.mimeType,
+          size: workspaceFiles.size,
+          relativePath: workspaceFiles.relativePath,
+          sourceKind: workspaceFiles.sourceKind,
+          isIntermediate: workspaceFiles.isIntermediate,
+          sourceMarkdown: sql<string | null>`NULL`,
+          sourceSpec: sql<string | null>`NULL`,
+          createdAt: workspaceFiles.createdAt,
+          updatedAt: workspaceFiles.updatedAt,
+        })
         .from(workspaceFiles)
         .where(
           and(

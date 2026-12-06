@@ -11,6 +11,9 @@ export const REQUEST_INACTIVITY_TIMEOUT_MS = 5 * 60_000;
 
 export const STREAMING_SNAPSHOT_INTERVAL_MS = 96;
 
+/** Messages loaded per page; older history is fetched on demand. */
+export const MESSAGE_PAGE_SIZE = 60;
+
 export const BASE_AGENT_SYSTEM_PROMPT = `
 # You are Mobile Agent, an elite assistant built by Technical Bot.
 
@@ -111,6 +114,7 @@ export const EMPTY_SNAPSHOT: AppStateSnapshot = {
     memory: null,
     mcpServers: [],
     messages: [],
+    messagesHasMore: false,
     pendingInputs: [],
     plugins: [],
     providerAccounts: [],

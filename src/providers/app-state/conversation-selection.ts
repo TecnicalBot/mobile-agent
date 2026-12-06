@@ -9,6 +9,7 @@ export type ConversationSelectionState = {
   currentSelectedMcpServerIds: string[] | null;
   currentSelectedSkillIds: string[];
   messages: StoredMessage[];
+  messagesHasMore: boolean;
   settings: { activeConversationId: string | null };
 };
 
@@ -46,6 +47,7 @@ export function keepSelectedConversation<T extends ConversationSelectionState>(
     currentSelectedMcpServerIds: current.currentSelectedMcpServerIds,
     currentSelectedSkillIds: current.currentSelectedSkillIds,
     messages: current.messages,
+    messagesHasMore: current.messagesHasMore,
     settings: {
       ...hydrated.settings,
       activeConversationId: current.settings.activeConversationId,

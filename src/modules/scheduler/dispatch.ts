@@ -4,7 +4,10 @@ import { createWorkspaceFileService } from "@/core/services/workspace-file-servi
 import type { Repositories } from "@/core/db/repositories/types";
 import { notifyRunFinishedAsync } from "@/modules/notifications/run-notifications";
 import { createPluginRuntime } from "@/modules/plugins/plugin-runtime";
-import { createRunControllerRegistry } from "@/modules/runtime/run-manager";
+import {
+  AGENT_RUN_STATE_LIMIT,
+  createRunControllerRegistry,
+} from "@/modules/runtime/run-manager";
 import { createExecutionTimelineEvent } from "@/modules/runtime/run-artifacts";
 import type {
   AgentRun,
@@ -139,6 +142,7 @@ export function createHeadlessRunPublisher(): RunUiPublisher {
     publishApprovals: (_updater: (current: PendingToolApproval[]) => PendingToolApproval[]) => {},
     publishError: (_message: string) => {},
     publishSnapshot: () => {},
+    publishStreaming: () => {},
   };
 }
 
@@ -148,7 +152,9 @@ export async function buildHeadlessSnapshot(
   const settings = await repositories.configRepository.getSettings();
   const conversations = await repositories.conversationRepository.list();
   const currentConversation = conversations[0] ?? null;
-  const agentRuns = await repositories.agentRunRepository.list();
+  const agentRuns = await repositories.agentRunRepository.listRecent(
+    AGENT_RUN_STATE_LIMIT,
+  );
   const messages = currentConversation
     ? await repositories.messageRepository.listByConversation(currentConversation.id)
     : [];
@@ -183,6 +189,7 @@ export async function buildHeadlessSnapshot(
     memory,
     mcpServers,
     messages,
+    messagesHasMore: false,
     pendingInputs: await repositories.pendingInputRepository.listAll(),
     plugins,
     providerAccounts: [],

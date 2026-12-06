@@ -1,5 +1,5 @@
 import * as Crypto from "expo-crypto";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 
 import { normalizeBuiltInToolSettings } from "@/modules/config/built-in-tools";
 import { DEFAULT_PROVIDER_CONFIGS } from "@/modules/config/registry";
@@ -85,10 +85,13 @@ export function createConfigRepository(
     async ensureDefaultProviders() {
       const timestamp = nowIso();
 
-      for (const provider of DEFAULT_PROVIDER_CONFIGS) {
-        await db
-          .insert(providerConfigs)
-          .values({
+      // One multi-row upsert instead of ~35 sequential statements on every
+      // launch/resume. Provider family and auth scheme stay application-owned;
+      // user-editable labels, URLs, credentials and enabled state are kept.
+      await db
+        .insert(providerConfigs)
+        .values(
+          DEFAULT_PROVIDER_CONFIGS.map((provider) => ({
             id: provider.id,
             family: provider.family,
             label: provider.label,
@@ -98,17 +101,15 @@ export function createConfigRepository(
             oauthAccountEmail: provider.oauthAccountEmail,
             createdAt: timestamp,
             updatedAt: timestamp,
-          })
-          .onConflictDoUpdate({
-            target: providerConfigs.id,
-            set: {
-              // Provider families and auth schemes are application-owned. Keep
-              // user-editable labels, URLs, credentials, and enabled state.
-              authType: provider.authType,
-              family: provider.family,
-            },
-          });
-      }
+          })),
+        )
+        .onConflictDoUpdate({
+          target: providerConfigs.id,
+          set: {
+            authType: sql`excluded.auth_type`,
+            family: sql`excluded.family`,
+          },
+        });
 
       // Built-in labels we renamed after they first shipped. Only overwrite the
       // stored value when it is still the old default, so custom labels survive.

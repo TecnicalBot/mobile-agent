@@ -65,30 +65,30 @@ export function createAgentRepository(db: AppDatabase): AgentRepository {
       return [];
     }
 
-    const result: AgentDoc[] = [];
+    const docs = await Promise.all(
+      manifest.docs.map(async (meta): Promise<AgentDoc | null> => {
+        const content = await readEntityFile("agents", agentId, [
+          AGENT_DOCS_DIR,
+          meta.file,
+        ]);
 
-    for (const meta of manifest.docs) {
-      const content = await readEntityFile("agents", agentId, [
-        AGENT_DOCS_DIR,
-        meta.file,
-      ]);
+        if (content === null) {
+          return null;
+        }
 
-      if (content === null) {
-        continue;
-      }
+        return {
+          id: meta.name,
+          name: meta.name,
+          content,
+          mimeType: meta.mimeType,
+          size: meta.size,
+          createdAt: meta.createdAt ?? "",
+          updatedAt: meta.updatedAt ?? "",
+        };
+      }),
+    );
 
-      result.push({
-        id: meta.name,
-        name: meta.name,
-        content,
-        mimeType: meta.mimeType,
-        size: meta.size,
-        createdAt: meta.createdAt ?? "",
-        updatedAt: meta.updatedAt ?? "",
-      });
-    }
-
-    return result;
+    return docs.filter((doc): doc is AgentDoc => doc !== null);
   }
 
   async function readConfig(row: typeof agents.$inferSelect): Promise<AgentConfig | null> {
@@ -203,17 +203,11 @@ export function createAgentRepository(db: AppDatabase): AgentRepository {
     },
     async list() {
       const rows = await db.select().from(agents);
-      const result: AgentConfig[] = [];
+      const configs = await Promise.all(rows.map((row) => readConfig(row)));
 
-      for (const row of rows) {
-        const config = await readConfig(row);
-
-        if (config) {
-          result.push(config);
-        }
-      }
-
-      return result.sort((a, b) => a.name.localeCompare(b.name));
+      return configs
+        .filter((config): config is AgentConfig => config !== null)
+        .sort((a, b) => a.name.localeCompare(b.name));
     },
     async update(id, input) {
       const current = await this.getById(id);

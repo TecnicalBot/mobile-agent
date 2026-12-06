@@ -66,41 +66,49 @@ export function createSkillRepository(db: AppDatabase): SkillRepository {
     writeSkillFilesManifest(id, manifestFiles);
   }
 
-  async function readSupportingFiles(id: string): Promise<SkillFile[]> {
+  async function readSupportingFiles(
+    id: string,
+    includeContents = true,
+  ): Promise<SkillFile[]> {
     const manifest = await readSkillFilesManifest(id);
 
     if (!manifest) {
       return [];
     }
 
-    const result: SkillFile[] = [];
+    const files = await Promise.all(
+      manifest.files.map(async (meta): Promise<SkillFile | null> => {
+        const content = includeContents
+          ? await readEntityFile(
+              "skills",
+              id,
+              [SKILL_FILES_DIR, ...meta.path.split("/")],
+            )
+          : "";
 
-    for (const meta of manifest.files) {
-      const content = await readEntityFile(
-        "skills",
-        id,
-        [SKILL_FILES_DIR, ...meta.path.split("/")],
-      );
+        if (content === null) {
+          return null;
+        }
 
-      if (content === null) {
-        continue;
-      }
+        return {
+          id: meta.path,
+          path: meta.path,
+          content,
+          mimeType: meta.mimeType,
+          size: meta.size,
+          createdAt: meta.createdAt ?? "",
+          updatedAt: meta.updatedAt ?? "",
+        };
+      }),
+    );
 
-      result.push({
-        id: meta.path,
-        path: meta.path,
-        content,
-        mimeType: meta.mimeType,
-        size: meta.size,
-        createdAt: meta.createdAt ?? "",
-        updatedAt: meta.updatedAt ?? "",
-      });
-    }
-
-    return result;
+    return files.filter((file): file is SkillFile => file !== null);
   }
 
-  async function readConfig(row: typeof skills.$inferSelect): Promise<SkillConfig | null> {
+  async function readConfig(
+    row: typeof skills.$inferSelect,
+    includeFileContents = true,
+  ): Promise<SkillConfig | null> {
     const markdown = await readEntityFile("skills", row.id, [SKILL_MARKDOWN_FILE]);
 
     if (markdown === null) {
@@ -129,7 +137,7 @@ export function createSkillRepository(db: AppDatabase): SkillRepository {
       matchKeywords: parsed.matchKeywords,
       recommendedMcpServerIds: parsed.recommendedMcpServerIds,
       recommendedBuiltInToolKeys: parsed.recommendedBuiltInToolKeys,
-      skillFiles: await readSupportingFiles(row.id),
+      skillFiles: await readSupportingFiles(row.id, includeFileContents),
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     };
@@ -197,17 +205,41 @@ export function createSkillRepository(db: AppDatabase): SkillRepository {
     },
     async list() {
       const rows = await db.select().from(skills).orderBy(desc(skills.updatedAt));
-      const result: SkillConfig[] = [];
+      // File bodies are loaded on demand (skillReadFile / settings viewer).
+      // Hydrating every supporting file for every skill made startup scale
+      // with total installed bytes, not with skill count.
+      const configs = await Promise.all(
+        rows.map((row) => readConfig(row, false)),
+      );
 
-      for (const row of rows) {
-        const config = await readConfig(row);
+      return configs.filter((config): config is SkillConfig => config !== null);
+    },
+    async readFile(skillId, path) {
+      const manifest = await readSkillFilesManifest(skillId);
+      const meta = manifest?.files.find((file) => file.path === path);
 
-        if (config) {
-          result.push(config);
-        }
+      if (!meta) {
+        return null;
       }
 
-      return result;
+      const content = await readEntityFile("skills", skillId, [
+        SKILL_FILES_DIR,
+        ...meta.path.split("/"),
+      ]);
+
+      if (content === null) {
+        return null;
+      }
+
+      return {
+        id: meta.path,
+        path: meta.path,
+        content,
+        mimeType: meta.mimeType,
+        size: meta.size,
+        createdAt: meta.createdAt ?? "",
+        updatedAt: meta.updatedAt ?? "",
+      };
     },
     async update(id, input) {
       const current = await this.getById(id);

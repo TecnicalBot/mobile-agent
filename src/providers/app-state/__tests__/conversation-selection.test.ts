@@ -56,6 +56,7 @@ function state(
     currentSelectedMcpServerIds: null,
     currentSelectedSkillIds: [],
     messages,
+    messagesHasMore: false,
     settings: { activeConversationId: id },
     ...extra,
   };

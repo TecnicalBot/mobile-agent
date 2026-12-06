@@ -85,6 +85,8 @@ export interface AgentRepository {
 
 export interface ConversationRepository {
   deleteById(id: string): Promise<void>;
+  /** Deletes unused "New chat" rows except the active one, in one statement. */
+  deleteEmptyNewChats(activeConversationId: string | null): Promise<void>;
   create(input: {
     agentId?: string | null;
     archivedAt?: string | null;
@@ -144,6 +146,17 @@ export interface MessageRepository {
   delete(id: string): Promise<void>;
   getNextSequence(conversationId: string): Promise<number>;
   listByConversation(conversationId: string): Promise<StoredMessage[]>;
+  /** Newest `limit` messages, returned in ascending sequence order. */
+  listRecentByConversation(
+    conversationId: string,
+    limit: number,
+  ): Promise<StoredMessage[]>;
+  /** Up to `limit` messages older than `beforeSequence`, ascending. */
+  listByConversationBefore(
+    conversationId: string,
+    beforeSequence: number,
+    limit: number,
+  ): Promise<StoredMessage[]>;
   listStreaming(): Promise<StoredMessage[]>;
   recoverInterruptedStreams(): Promise<void>;
   updateContent(input: {
@@ -184,6 +197,10 @@ export interface AgentRunRepository {
   getById(id: string): Promise<AgentRun | null>;
   getActiveByConversation(conversationId: string): Promise<AgentRun | null>;
   list(): Promise<AgentRun[]>;
+  /** Newest `limit` runs plus every active run, ordered newest first. */
+  listRecent(limit: number): Promise<AgentRun[]>;
+  /** Deletes non-active runs beyond the newest `keep`. */
+  pruneCompleted(keep: number): Promise<void>;
   update(
     id: string,
     input: {
@@ -327,6 +344,8 @@ export interface SkillRepository {
 
   getById(id: string): Promise<SkillConfig | null>;
   list(): Promise<SkillConfig[]>;
+  /** Reads one supporting file's contents on demand. */
+  readFile(skillId: string, path: string): Promise<SkillFile | null>;
   update(
     id: string,
     input: {

@@ -836,6 +836,8 @@ export type AppStateSnapshot = {
   memory: MemoryEntry | null;
   mcpServers: McpServerConfig[];
   messages: StoredMessage[];
+  /** True when older messages exist outside the loaded window. */
+  messagesHasMore: boolean;
   pendingInputs: PendingInput[];
   plugins: PluginConfig[];
   providerAccounts: ProviderAccount[];

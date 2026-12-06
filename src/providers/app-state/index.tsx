@@ -76,6 +76,8 @@ import {
     createRunControllerRegistry,
     isActiveAgentRunStatus,
     shouldAutoResumeRun,
+    AGENT_RUN_RETENTION,
+    AGENT_RUN_STATE_LIMIT,
 } from "@/modules/runtime/run-manager";
 import { secureSecretStore } from "@/core/services/secrets";
 import { createPluginRuntime } from "@/modules/plugins/plugin-runtime";
@@ -178,12 +180,20 @@ import {
 } from "@/modules/scheduler";
 
 import { executeClaimedAgentRun, executeSubagentTask, type AgentRunDeps } from "./agent-run";
-import { createRunUiPublisher } from "./run-ui-publisher";
+import {
+    createRunUiPublisher,
+    type LiveStreamingMessage,
+} from "./run-ui-publisher";
 import { reconcileHydratedAttachments } from "./reconcile-attachments";
 import { keepSelectedConversation } from "./conversation-selection";
+import {
+    loadMessageWindow,
+    loadOlderMessagePage,
+} from "./message-window";
 import { resolveConfig } from "./config-resolution";
 import {
     EMPTY_SNAPSHOT,
+    MESSAGE_PAGE_SIZE,
     buildConversationTitle,
     normalizeGeneratedConversationTitle,
 } from "./constants";
@@ -198,6 +208,9 @@ import {
     upsertMessages,
     upsertWorkspaceFiles,
 } from "./helpers";
+
+/** Set once legacy provider credentials have been copied into accounts. */
+const PROVIDER_ACCOUNTS_MIGRATED_KEY = "provider_accounts_migrated_v1";
 
 type AppStateContextValue = {
     resolveNotificationApproval: (input: {
@@ -440,6 +453,10 @@ type AppStateContextValue = {
     currentSelectedSkillIds: string[];
     memory: MemoryEntry | null;
     messages: StoredMessage[];
+    messagesHasMore: boolean;
+    loadOlderMessages: () => Promise<void>;
+    /** Live assistant content for streaming runs, keyed by conversation. */
+    streamingByConversation: Record<string, LiveStreamingMessage>;
     editAndResendMessage: (messageId: string, content: string) => Promise<void>;
     savedPrompts: SavedPrompt[];
     providerAccounts: ProviderAccount[];
@@ -644,8 +661,9 @@ const CHAT_KEYS = [
     "pendingSecretRequest",
     "submitPendingSecretRequest",
     "dismissPendingSecretRequest",
-    "messages",
     "editAndResendMessage",
+    "loadOlderMessages",
+    "messagesHasMore",
     "pickConversationFolder",
     "renameConversation",
     "resumePendingRuns",
@@ -764,15 +782,26 @@ const APP_KEYS = [
     "ready",
     "refresh",
 ] as const;
+// Kept out of the chat context: messages change on every persisted turn, and
+// per-token streaming lives in STREAMING_KEYS. Splitting them keeps the
+// sidebar/settings consumers out of the chat screen's hot path.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+const MESSAGES_KEYS = ["messages"] as const;
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+const STREAMING_KEYS = ["streamingByConversation"] as const;
 type ChatContextValue = Pick<AppStateContextValue, (typeof CHAT_KEYS)[number]>;
 type ConfigContextValue = Pick<AppStateContextValue, (typeof CONFIG_KEYS)[number]>;
 type AppContextValue = Pick<AppStateContextValue, (typeof APP_KEYS)[number]>;
-type _AllKeysCovered = Exclude<keyof AppStateContextValue, (typeof CHAT_KEYS)[number] | (typeof CONFIG_KEYS)[number] | (typeof APP_KEYS)[number]> extends never ? true : never;
+type MessagesContextValue = Pick<AppStateContextValue, (typeof MESSAGES_KEYS)[number]>;
+type StreamingContextValue = Pick<AppStateContextValue, (typeof STREAMING_KEYS)[number]>;
+type _AllKeysCovered = Exclude<keyof AppStateContextValue, (typeof CHAT_KEYS)[number] | (typeof CONFIG_KEYS)[number] | (typeof APP_KEYS)[number] | (typeof MESSAGES_KEYS)[number] | (typeof STREAMING_KEYS)[number]> extends never ? true : never;
 const _allKeysCovered: _AllKeysCovered = true;
 void _allKeysCovered;
 
 const ChatStateContext = createContext<ChatContextValue | null>(null);
 const ConfigStateContext = createContext<ConfigContextValue | null>(null);
+const MessagesStateContext = createContext<MessagesContextValue | null>(null);
+const StreamingStateContext = createContext<StreamingContextValue | null>(null);
 
 function useChatStateContext() {
     const context = useContext(ChatStateContext);
@@ -786,6 +815,26 @@ function useChatStateContext() {
 
 function useConfigStateContext() {
     const context = useContext(ConfigStateContext);
+
+    if (!context) {
+        throw new Error("App state hooks must be used within AppStateProvider.");
+    }
+
+    return context;
+}
+
+function useMessagesStateContext() {
+    const context = useContext(MessagesStateContext);
+
+    if (!context) {
+        throw new Error("App state hooks must be used within AppStateProvider.");
+    }
+
+    return context;
+}
+
+function useStreamingStateContext() {
+    const context = useContext(StreamingStateContext);
 
     if (!context) {
         throw new Error("App state hooks must be used within AppStateProvider.");
@@ -916,6 +965,9 @@ export function AppStateProvider({ children }: AppStateProviderProps) {
         ),
     );
     const externalFolderServiceRef = useRef(createExternalFolderService());
+    // Plugin setup executes arbitrary JS. Reuse the loaded runtime when the
+    // plugin set is unchanged (e.g. on app resume) instead of re-running it.
+    const loadedPluginsSignatureRef = useRef<string | null>(null);
     const runRegistryRef = useRef(createRunControllerRegistry());
     if (runRegistryRef.current.version !== 4 || runRegistryRef.current.isDisposed()) {
         runRegistryRef.current.dispose?.();
@@ -947,6 +999,26 @@ export function AppStateProvider({ children }: AppStateProviderProps) {
     const [pendingSecretRequests, setPendingSecretRequests] = useState<
         PendingSecretRequest[]
     >([]);
+    // Per-conversation live token content. Deliberately separate from
+    // `snapshot` so a streamed token does not re-render every `useChat()`
+    // consumer; only the chat screen reads this channel.
+    const [streamingByConversation, setStreamingByConversation] = useState<
+        Record<string, LiveStreamingMessage>
+    >({});
+    const publishStreamingMessage = useCallback(
+        (conversationId: string, message: LiveStreamingMessage | null) => {
+            setStreamingByConversation((current) => {
+                if (message === null) {
+                    if (!(conversationId in current)) return current;
+                    const next = { ...current };
+                    delete next[conversationId];
+                    return next;
+                }
+                return { ...current, [conversationId]: message };
+            });
+        },
+        [],
+    );
 
     useEffect(() => {
         const runtime = pluginRuntimeRef.current;
@@ -979,6 +1051,7 @@ export function AppStateProvider({ children }: AppStateProviderProps) {
     // Bumped whenever the user opens or creates a chat. A hydrate that started
     // before the switch must not publish the conversation it captured earlier.
     const conversationSelectionRevisionRef = useRef(0);
+    const loadingOlderMessagesRef = useRef(false);
     const coldStartRef = useRef(true);
     const pendingAgentRunIdsRef = useRef<string[]>([]);
     const executeAgentRunRef = useRef<(runId: string) => Promise<void>>(
@@ -1454,20 +1527,12 @@ export function AppStateProvider({ children }: AppStateProviderProps) {
             }
 
             let settings = await repositories.configRepository.getSettings();
+            // One statement replaces the old list-per-conversation cleanup that
+            // ran on every launch and every resume.
+            await repositories.conversationRepository.deleteEmptyNewChats(
+                settings.activeConversationId,
+            );
             let conversations = await repositories.conversationRepository.list();
-
-            // Clean up empty "New chat" conversations that were never used
-            for (const conv of conversations) {
-                if (conv.title !== "New chat") continue;
-                const msgs = await repositories.messageRepository.listByConversation(
-                    conv.id,
-                );
-                if (msgs.length > 0) continue;
-                if (conv.id === settings.activeConversationId) continue;
-                await repositories.conversationRepository.deleteById(conv.id);
-            }
-
-            conversations = await repositories.conversationRepository.list();
 
             if (conversations.length === 0 && !coldStartRef.current) {
                 const firstConversation =
@@ -1511,52 +1576,79 @@ export function AppStateProvider({ children }: AppStateProviderProps) {
                     accountsByProvider.set(acct.providerId, list);
                 }
 
-                for (const provider of providers) {
-                    const accounts = accountsByProvider.get(provider.id) ?? [];
-                    if (accounts.length === 0) {
-                        // Create a default account for this provider
-                        const defaultLabel =
-                            provider.label || provider.id.replace(/-/g, " ");
-                        const newAccount =
-                            await repositories.providerAccountRepository.create({
-                                credentialKind:
-                                    provider.authType === "oauth"
-                                        ? "oauth"
-                                        : "apiKey",
-                                providerId: provider.id,
-                                label: defaultLabel,
-                            });
-                        accounts.push(newAccount);
-                    }
+                // Legacy credential migration reads SecureStore once per
+                // provider. It only needs to run until every provider has been
+                // checked, so remember that across launches instead of paying
+                // ~30 secure reads on every hydrate/resume.
+                const accountsMigrated =
+                    (await repositories.configRepository.getSetting(
+                        PROVIDER_ACCOUNTS_MIGRATED_KEY,
+                    )) === "1";
 
-                    // Migrate legacy credential into the first account
-                    if (provider.authType === "apiKey" && accounts.length > 0) {
-                        const legacyKey =
-                            await secureSecretStore.getLegacyProviderApiKey(provider.id);
-                        if (legacyKey) {
-                            await secureSecretStore.setProviderAccountApiKey(
-                                accounts[0].id,
-                                legacyKey,
+                await Promise.all(
+                    providers.map(async (provider) => {
+                        const accounts = accountsByProvider.get(provider.id) ?? [];
+                        if (accounts.length === 0) {
+                            // Create a default account for this provider
+                            const defaultLabel =
+                                provider.label || provider.id.replace(/-/g, " ");
+                            const newAccount =
+                                await repositories.providerAccountRepository!.create({
+                                    credentialKind:
+                                        provider.authType === "oauth"
+                                            ? "oauth"
+                                            : "apiKey",
+                                    providerId: provider.id,
+                                    label: defaultLabel,
+                                });
+                            accounts.push(newAccount);
+                            accountsByProvider.set(provider.id, accounts);
+                        }
+
+                        // Migrate legacy credential into the first account
+                        if (
+                            !accountsMigrated &&
+                            provider.authType === "apiKey" &&
+                            accounts.length > 0
+                        ) {
+                            const legacyKey =
+                                await secureSecretStore.getLegacyProviderApiKey(
+                                    provider.id,
+                                );
+                            if (legacyKey) {
+                                await secureSecretStore.setProviderAccountApiKey(
+                                    accounts[0].id,
+                                    legacyKey,
+                                );
+                                await secureSecretStore.setActiveProviderAccount(
+                                    provider.id,
+                                    accounts[0].id,
+                                );
+                                await secureSecretStore
+                                    .deleteLegacyProviderApiKey(provider.id)
+                                    .catch(() => {});
+                            }
+                        }
+
+                        // Ensure active account is set for the provider
+                        const activeAccountId =
+                            await secureSecretStore.getActiveProviderAccountId(
+                                provider.id,
                             );
+                        if (!activeAccountId && accounts.length > 0) {
                             await secureSecretStore.setActiveProviderAccount(
                                 provider.id,
                                 accounts[0].id,
                             );
-                            await secureSecretStore
-                                .deleteLegacyProviderApiKey(provider.id)
-                                .catch(() => {});
                         }
-                    }
+                    }),
+                );
 
-                    // Ensure active account is set for the provider
-                    const activeAccountId =
-                        await secureSecretStore.getActiveProviderAccountId(provider.id);
-                    if (!activeAccountId && accounts.length > 0) {
-                        await secureSecretStore.setActiveProviderAccount(
-                            provider.id,
-                            accounts[0].id,
-                        );
-                    }
+                if (!accountsMigrated) {
+                    await repositories.configRepository.setSetting(
+                        PROVIDER_ACCOUNTS_MIGRATED_KEY,
+                        "1",
+                    );
                 }
 
                 // Migrate legacy OpenAI OAuth tokens into an account
@@ -1641,11 +1733,14 @@ export function AppStateProvider({ children }: AppStateProviderProps) {
             const providerAccounts = repositories.providerAccountRepository
                 ? await repositories.providerAccountRepository.listAll()
                 : [];
-            const activeProviderAccountIds: Record<string, string | null> = {};
-            for (const provider of providers) {
-                activeProviderAccountIds[provider.id] =
-                    await secureSecretStore.getActiveProviderAccountId(provider.id);
-            }
+            const activeProviderAccountEntries = await Promise.all(
+                providers.map(async (provider) => [
+                    provider.id,
+                    await secureSecretStore.getActiveProviderAccountId(provider.id),
+                ] as const),
+            );
+            const activeProviderAccountIds: Record<string, string | null> =
+                Object.fromEntries(activeProviderAccountEntries);
 
             const resolvedConfig = await resolveConfig(
                 {
@@ -1657,6 +1752,7 @@ export function AppStateProvider({ children }: AppStateProviderProps) {
             );
 
             let currentConversation: Conversation | null;
+            const isColdStart = coldStartRef.current;
             if (coldStartRef.current) {
                 coldStartRef.current = false;
                 const freshConversation =
@@ -1682,82 +1778,121 @@ export function AppStateProvider({ children }: AppStateProviderProps) {
                             conversation.id === settings.activeConversationId,
                     ) ?? null;
             }
-            const agentRuns = await repositories.agentRunRepository.list();
+            // Independent reads run together; the old serial chain was the main
+            // reason "Loading chat…" waited on every repository in turn.
+            const [
+                agentRuns,
+                streamingMessages,
+                memory,
+                mcpServers,
+                pendingInputs,
+                savedPrompts,
+                schedules,
+                skills,
+                plugins,
+                workspaceFiles,
+                agents,
+                conversationApprovalModes,
+                conversationApprovedTools,
+            ] = await Promise.all([
+                repositories.agentRunRepository.listRecent(AGENT_RUN_STATE_LIMIT),
+                repositories.messageRepository.listStreaming(),
+                repositories.memoryStore.read(),
+                repositories.mcpServerRepository.list(),
+                repositories.pendingInputRepository.listAll(),
+                repositories.savedPromptRepository.list(),
+                repositories.scheduleRepository.list(),
+                repositories.skillRepository.list(),
+                repositories.pluginRepository.list(),
+                repositories.workspaceRepository.list(),
+                repositories.agentRepository.list(),
+                repositories.configRepository.getConversationApprovalModes(),
+                repositories.configRepository.getApprovedToolsByConversation(),
+            ]);
+
             const staleRuns = agentRuns.filter(
                 (run) =>
                     (run.status === "running" || run.status === "waiting_for_approval" || run.status === "waiting_for_question" || run.status === "retrying") &&
                     !runRegistryRef.current.owns(run.id),
             );
 
-            for (const run of staleRuns) {
-                await repositories.agentRunRepository.update(run.id, {
-                    lastError: null,
-                    status: "resumable",
-                });
-            }
+            await Promise.all(
+                staleRuns.map((run) =>
+                    repositories.agentRunRepository.update(run.id, {
+                        lastError: null,
+                        status: "resumable",
+                    }),
+                ),
+            );
 
             const normalizedAgentRuns =
                 staleRuns.length > 0
-                    ? await repositories.agentRunRepository.list()
+                    ? await repositories.agentRunRepository.listRecent(
+                          AGENT_RUN_STATE_LIMIT,
+                      )
                     : agentRuns;
             const activeAssistantMessageIds = new Set(
                 normalizedAgentRuns
                     .filter((run) => isActiveAgentRunStatus(run.status))
                     .map((run) => run.assistantMessageId),
             );
-            const streamingMessages =
-                await repositories.messageRepository.listStreaming();
 
-            for (const message of streamingMessages) {
-                if (activeAssistantMessageIds.has(message.id)) {
-                    continue;
-                }
+            await Promise.all(
+                streamingMessages
+                    .filter((message) => !activeAssistantMessageIds.has(message.id))
+                    .map((message) =>
+                        repositories.messageRepository.updateContent({
+                            id: message.id,
+                            content:
+                                message.content ||
+                                "Generation interrupted. Send again to retry.",
+                            error: "Generation interrupted.",
+                            status: "failed",
+                        }),
+                    ),
+            );
 
-                await repositories.messageRepository.updateContent({
-                    id: message.id,
-                    content:
-                        message.content || "Generation interrupted. Send again to retry.",
-                    error: "Generation interrupted.",
-                    status: "failed",
-                });
+            const messageWindow = currentConversation
+                ? await loadMessageWindow(
+                    repositories.messageRepository,
+                    currentConversation.id,
+                    MESSAGE_PAGE_SIZE,
+                )
+                : { hasMore: false, messages: [] };
+            const messages = messageWindow.messages;
+
+            const pluginsSignature = plugins
+                .map(
+                    (plugin) =>
+                        `${plugin.id}:${plugin.enabled}:${plugin.version}:${plugin.sourceUrl ?? ""}`,
+                )
+                .join("|");
+            let hydratedPlugins = plugins;
+
+            if (loadedPluginsSignatureRef.current !== pluginsSignature) {
+                const pluginErrors = await pluginRuntimeRef.current.load(plugins);
+                loadedPluginsSignatureRef.current = pluginsSignature;
+                const pluginErrorById = new Map(
+                    pluginErrors.map((item) => [item.id, item.error]),
+                );
+                await Promise.all(
+                    plugins.map((plugin) => {
+                        const lastError = pluginErrorById.get(plugin.id) ?? null;
+                        if (lastError === plugin.lastError) return Promise.resolve();
+                        return repositories.pluginRepository.update(plugin.id, {
+                            lastError,
+                        });
+                    }),
+                );
+                hydratedPlugins = plugins.map((plugin) => ({
+                    ...plugin,
+                    lastError: pluginErrorById.get(plugin.id) ?? null,
+                }));
             }
 
-            const messages = currentConversation
-                ? await repositories.messageRepository.listByConversation(
-                    currentConversation.id,
-                )
-                : [];
-            const memory = await repositories.memoryStore.read();
-            const mcpServers = await repositories.mcpServerRepository.list();
-            const pendingInputs =
-                await repositories.pendingInputRepository.listAll();
-            const savedPrompts = await repositories.savedPromptRepository.list();
-            const schedules = await repositories.scheduleRepository.list();
-            const skills = await repositories.skillRepository.list();
-            const plugins = await repositories.pluginRepository.list();
-            const pluginErrors = await pluginRuntimeRef.current.load(plugins);
-            setPluginActions(pluginRuntimeRef.current.snapshot("app").actions);
-            setPluginTools(pluginRuntimeRef.current.snapshot("app").toolInfos);
-            const pluginErrorById = new Map(
-                pluginErrors.map((item) => [item.id, item.error]),
-            );
-            await Promise.all(
-                plugins.map((plugin) => {
-                    const lastError = pluginErrorById.get(plugin.id) ?? null;
-                    if (lastError === plugin.lastError) return Promise.resolve();
-                    return repositories.pluginRepository.update(plugin.id, { lastError });
-                }),
-            );
-            const hydratedPlugins = plugins.map((plugin) => ({
-                ...plugin,
-                lastError: pluginErrorById.get(plugin.id) ?? null,
-            }));
-            const workspaceFiles = await repositories.workspaceRepository.list();
-            const agents = await repositories.agentRepository.list();
-            const conversationApprovalModes =
-                await repositories.configRepository.getConversationApprovalModes();
-            const conversationApprovedTools =
-                await repositories.configRepository.getApprovedToolsByConversation();
+            const pluginSnapshot = pluginRuntimeRef.current.snapshot("app");
+            setPluginActions(pluginSnapshot.actions);
+            setPluginTools(pluginSnapshot.toolInfos);
             const nextSnapshot = {
                 activeProviderAccountIds,
                 agentRuns: normalizedAgentRuns,
@@ -1774,6 +1909,7 @@ export function AppStateProvider({ children }: AppStateProviderProps) {
                 memory,
                 mcpServers,
                 messages,
+                messagesHasMore: messageWindow.hasMore,
                 pendingInputs,
                 plugins: hydratedPlugins,
                 providerAccounts,
@@ -1852,6 +1988,14 @@ export function AppStateProvider({ children }: AppStateProviderProps) {
                 return attachmentSafeSnapshot;
             });
             setReady(true);
+
+            // Trim old completed runs once per cold start. Active runs are
+            // always preserved; this only caps unbounded history growth.
+            if (isColdStart) {
+                void repositories.agentRunRepository
+                    .pruneCompleted(AGENT_RUN_RETENTION)
+                    .catch(() => {});
+            }
 
             setModelDiscoveryInProgress(true);
             void resolveConfig(
@@ -3867,10 +4011,12 @@ Your output must be:
                     input.conversationId,
                 );
             if (!conversation) return;
-            const messages =
-                await repositories.messageRepository.listByConversation(
-                    input.conversationId,
-                );
+            const messageWindow = await loadMessageWindow(
+                repositories.messageRepository,
+                input.conversationId,
+                MESSAGE_PAGE_SIZE,
+            );
+            const messages = messageWindow.messages;
 
             setSnapshot((current) => {
                 const isCurrent =
@@ -3885,6 +4031,9 @@ Your output must be:
                         ? conversation
                         : current.currentConversation,
                     messages: isCurrent ? messages : current.messages,
+                    messagesHasMore: isCurrent
+                        ? messageWindow.hasMore
+                        : current.messagesHasMore,
                     currentSelectedAgentId: isCurrent
                         ? conversation.agentId
                         : current.currentSelectedAgentId,
@@ -4381,6 +4530,7 @@ Your output must be:
             currentSelectedMcpServerIds: null,
             currentSelectedSkillIds: [],
             messages: [],
+            messagesHasMore: false,
             settings: {
                 ...current.settings,
                 activeConversationId: conversation.id,
@@ -4653,8 +4803,12 @@ Your output must be:
             return;
         }
 
-        const messages =
-            await repositories.messageRepository.listByConversation(conversationId);
+        const messageWindow = await loadMessageWindow(
+            repositories.messageRepository,
+            conversationId,
+            MESSAGE_PAGE_SIZE,
+        );
+        const messages = messageWindow.messages;
 
         // A newer selection (or a new chat) started while this one was reading.
         // Publishing now would navigate the user back to the older chat.
@@ -4688,6 +4842,7 @@ Your output must be:
             currentSelectedMcpServerIds: nextConversation.selectedMcpServerIds,
             currentSelectedSkillIds: nextConversation.selectedSkillIds,
             messages,
+            messagesHasMore: messageWindow.hasMore,
             settings: {
                 ...current.settings,
                 activeConversationId: conversationId,
@@ -4696,6 +4851,57 @@ Your output must be:
     },
         [],
     );
+
+    /**
+     * Loads one page of history above the current window. The chat list calls
+     * this when the user scrolls to the top, so long chats never hydrate their
+     * entire transcript up front.
+     */
+    const loadOlderMessages = useCallback(async () => {
+        const conversation = snapshotRef.current.currentConversation;
+        if (!conversation || loadingOlderMessagesRef.current) return;
+        const current = snapshotRef.current;
+        if (!current.messagesHasMore) return;
+        const oldest = current.messages[0];
+        if (!oldest) return;
+
+        loadingOlderMessagesRef.current = true;
+        const selectionRevision = conversationSelectionRevisionRef.current;
+        try {
+            const page = await loadOlderMessagePage(
+                repositoriesRef.current.messageRepository,
+                conversation.id,
+                oldest.sequence,
+                MESSAGE_PAGE_SIZE,
+            );
+            if (selectionRevision !== conversationSelectionRevisionRef.current) {
+                return;
+            }
+            setSnapshot((latest) => {
+                if (latest.currentConversation?.id !== conversation.id) {
+                    return latest;
+                }
+                const existingIds = new Set(
+                    latest.messages.map((message) => message.id),
+                );
+                const older = page.messages.filter(
+                    (message) => !existingIds.has(message.id),
+                );
+                if (older.length === 0) {
+                    return latest.messagesHasMore
+                        ? { ...latest, messagesHasMore: page.hasMore }
+                        : latest;
+                }
+                return {
+                    ...latest,
+                    messages: [...older, ...latest.messages],
+                    messagesHasMore: page.hasMore,
+                };
+            });
+        } finally {
+            loadingOlderMessagesRef.current = false;
+        }
+    }, []);
 
     const getConversationSelectionRevision = useCallback(
         () => conversationSelectionRevisionRef.current,
@@ -5122,8 +5328,9 @@ Your output must be:
                 },
                 setPendingToolApprovals,
                 setSnapshot,
+                setStreamingMessage: publishStreamingMessage,
             }),
-        [],
+        [publishStreamingMessage],
     );
 
     const executeAgentRun = useCallback(
@@ -5138,6 +5345,7 @@ Your output must be:
                 setError,
                 setPendingToolApprovals,
                 setSnapshot,
+                setStreamingMessage: publishStreamingMessage,
             });
             const deps: AgentRunDeps = {
                 repositories: repositoriesRef.current,
@@ -5199,7 +5407,7 @@ Your output must be:
             }
         }
     },
-        [createSubagentRunUi, failOrphanedStreamingMessage, generateAndApplyConversationTitle, hydrate, notifyRunStateChange, publishSubagentConversation, refreshScheduler, requestRunQuestionnaire, requestRunSecret, requestToolApproval, updateRunRecord],
+        [createSubagentRunUi, failOrphanedStreamingMessage, generateAndApplyConversationTitle, hydrate, notifyRunStateChange, publishStreamingMessage, publishSubagentConversation, refreshScheduler, requestRunQuestionnaire, requestRunSecret, requestToolApproval, updateRunRecord],
     );
     executeAgentRunRef.current = executeAgentRun;
 
@@ -6250,11 +6458,16 @@ Your output must be:
         [executeAgentRun],
     );
 
-    const sending = snapshot.agentRuns.some((run) =>
-        isActiveAgentRunStatus(run.status),
+    // These derive from the full run history, which only changes when a run is
+    // created/updated. Memoize on the array identity so streaming snapshots
+    // (which replace `messages` every ~96 ms) do not re-sort every run.
+    const sending = useMemo(
+        () => snapshot.agentRuns.some((run) => isActiveAgentRunStatus(run.status)),
+        [snapshot.agentRuns],
     );
-    const runStatusByConversation = buildRunStatusByConversation(
-        snapshot.agentRuns,
+    const runStatusByConversation = useMemo(
+        () => buildRunStatusByConversation(snapshot.agentRuns),
+        [snapshot.agentRuns],
     );
     const pendingToolApproval =
         pendingToolApprovals.find(
@@ -6330,8 +6543,9 @@ Your output must be:
             pendingSecretRequest,
             submitPendingSecretRequest,
             dismissPendingSecretRequest,
-            messages: snapshot.messages,
             editAndResendMessage,
+            loadOlderMessages,
+            messagesHasMore: snapshot.messagesHasMore,
             pickConversationFolder,
             renameConversation,
             resumePendingRuns,
@@ -6358,7 +6572,7 @@ Your output must be:
             setCurrentSelectedSkillIds,
             conversations: snapshot.conversations,
         }),
-        [approveToolForChat, cancelPendingInput, cancelRun, clearConversationFolder, createConversation, deleteConversation, dismissPendingSecretRequest, editAndResendMessage, exportConversationJson, getConversationSelectionRevision, importConversationJson, syncConversationMessages, pendingQuestionnaire, pendingSecretRequest, pendingToolApproval, pickConversationFolder, renameConversation, resolveNotificationApproval, resolvePendingQuestionnaire, resolvePendingToolApproval, resumePendingRuns, retryRun, runStatusByConversation, selectConversation, sendMessage, sending, setConversationAgent, setConversationModel, setCurrentSelectedFileIds, setCurrentSelectedSkillIds, setReasoningEffort, snapshot.agentRuns, snapshot.agents, snapshot.conversations, snapshot.currentConversation, snapshot.currentSelectedAgentId, snapshot.currentSelectedFileIds, snapshot.currentSelectedSkillIds, snapshot.messages, snapshot.pendingInputs, stopSending, submitPendingSecretRequest],
+        [approveToolForChat, cancelPendingInput, cancelRun, clearConversationFolder, createConversation, deleteConversation, dismissPendingSecretRequest, editAndResendMessage, exportConversationJson, getConversationSelectionRevision, importConversationJson, loadOlderMessages, syncConversationMessages, pendingQuestionnaire, pendingSecretRequest, pendingToolApproval, pickConversationFolder, renameConversation, resolveNotificationApproval, resolvePendingQuestionnaire, resolvePendingToolApproval, resumePendingRuns, retryRun, runStatusByConversation, selectConversation, sendMessage, sending, setConversationAgent, setConversationModel, setCurrentSelectedFileIds, setCurrentSelectedSkillIds, setReasoningEffort, snapshot.agentRuns, snapshot.agents, snapshot.conversations, snapshot.currentConversation, snapshot.currentSelectedAgentId, snapshot.currentSelectedFileIds, snapshot.currentSelectedSkillIds, snapshot.messagesHasMore, snapshot.pendingInputs, stopSending, submitPendingSecretRequest],
     );
     const configValue = useMemo(
         (): ConfigContextValue => ({
@@ -6466,12 +6680,24 @@ Your output must be:
         }),
         [dismissInAppNotification, error, hydrating, inAppNotification, modelDiscoveryInProgress, ready, refresh, updateNotificationSettings],
     );
+    const messagesValue = useMemo(
+        (): MessagesContextValue => ({ messages: snapshot.messages }),
+        [snapshot.messages],
+    );
+    const streamingValue = useMemo(
+        (): StreamingContextValue => ({ streamingByConversation }),
+        [streamingByConversation],
+    );
     return (
         <ChatStateContext.Provider value={chatValue}>
             <ConfigStateContext.Provider value={configValue}>
                 <AppStateContext.Provider value={appValue}>
-                    <ThemePreferenceController mode={snapshot.settings.themeMode} />
-                    {children}
+                    <MessagesStateContext.Provider value={messagesValue}>
+                        <StreamingStateContext.Provider value={streamingValue}>
+                            <ThemePreferenceController mode={snapshot.settings.themeMode} />
+                            {children}
+                        </StreamingStateContext.Provider>
+                    </MessagesStateContext.Provider>
                 </AppStateContext.Provider>
             </ConfigStateContext.Provider>
         </ChatStateContext.Provider>
@@ -6611,6 +6837,7 @@ export function useConfig() {
 export function useChat() {
     const chat = useChatStateContext();
     const config = useConfigStateContext();
+    const messages = useChatMessages();
     const currentConversationRunStatus = chat.currentConversation
         ? (chat.runStatusByConversation[chat.currentConversation.id] ?? null)
         : null;
@@ -6645,7 +6872,9 @@ export function useChat() {
         deleteWorkspaceFile: config.deleteWorkspaceFile,
         currentSelectedFileIds: chat.currentSelectedFileIds,
         importFiles: config.importFiles,
-        messages: chat.messages,
+        messages,
+        messagesHasMore: chat.messagesHasMore,
+        loadOlderMessages: chat.loadOlderMessages,
         editAndResendMessage: chat.editAndResendMessage,
         savedPrompts: config.savedPrompts,
         pickConversationFolder: chat.pickConversationFolder,
@@ -6692,4 +6921,23 @@ export function useChat() {
         workspaceFiles: config.workspaceFiles,
         deleteConversation: chat.deleteConversation,
     };
+}
+
+/**
+ * Persisted messages for the selected chat. Split from `useChat()` so
+ * message-list churn does not re-render sidebar/settings consumers.
+ */
+export function useChatMessages() {
+    return useMessagesStateContext().messages;
+}
+
+/**
+ * Live token content for a streaming run. Only the chat screen should read
+ * this: it changes on every delta, unlike the persisted message list.
+ */
+export function useLiveStreamingMessage(
+    conversationId: string | null | undefined,
+) {
+    const streaming = useStreamingStateContext().streamingByConversation;
+    return conversationId ? (streaming[conversationId] ?? null) : null;
 }

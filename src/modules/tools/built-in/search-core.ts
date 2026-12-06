@@ -1,5 +1,21 @@
 const DEFAULT_MAX_LINE_LENGTH = 500;
 
+/** Directories that make a folder walk expensive without useful results. */
+export const DEFAULT_IGNORED_DIR_NAMES = new Set([
+  ".git",
+  ".expo",
+  ".next",
+  ".turbo",
+  "build",
+  "coverage",
+  "dist",
+  "node_modules",
+  "Pods",
+  "target",
+  "vendor",
+  "__pycache__",
+]);
+
 export type GrepLineMatch = {
   content: string | null;
   line: number;
@@ -100,34 +116,53 @@ export function scanFilesForQuery(input: {
 
   const maxCharsPerFile = input.maxCharsPerFile ?? 20_000;
   const matches: GrepMatch[] = [];
+  // Read in small batches so a big folder is not scanned one file at a time,
+  // while keeping the result order (and the early-exit limit) deterministic.
+  const READ_CONCURRENCY = 8;
 
   return (async () => {
-    for (const file of input.files) {
+    for (let start = 0; start < input.files.length; start += READ_CONCURRENCY) {
       if (matches.length >= input.limit) {
         break;
       }
 
-      let text: string;
+      const batch = input.files.slice(start, start + READ_CONCURRENCY);
+      const texts = await Promise.all(
+        batch.map(async (file) => {
+          try {
+            return await input.readTextFile(file.path);
+          } catch {
+            return null;
+          }
+        }),
+      );
 
-      try {
-        text = await input.readTextFile(file.path);
-      } catch {
-        continue;
-      }
+      for (let index = 0; index < batch.length; index += 1) {
+        const text = texts[index];
 
-      const lineMatches = matchTextLines({
-        content: text.slice(0, maxCharsPerFile),
-        includeContent: input.includeContent,
-        maxLineLength: input.maxLineLength,
-        query,
-      });
+        if (text === null) {
+          continue;
+        }
 
-      for (const lineMatch of lineMatches) {
-        matches.push({
-          content: lineMatch.content,
-          line: lineMatch.line,
-          path: file.path,
+        const file = batch[index];
+        const lineMatches = matchTextLines({
+          content: text.slice(0, maxCharsPerFile),
+          includeContent: input.includeContent,
+          maxLineLength: input.maxLineLength,
+          query,
         });
+
+        for (const lineMatch of lineMatches) {
+          matches.push({
+            content: lineMatch.content,
+            line: lineMatch.line,
+            path: file.path,
+          });
+
+          if (input.limit > 0 && matches.length >= input.limit) {
+            break;
+          }
+        }
 
         if (input.limit > 0 && matches.length >= input.limit) {
           break;

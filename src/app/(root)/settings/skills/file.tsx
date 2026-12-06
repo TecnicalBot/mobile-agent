@@ -1,10 +1,14 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
+import { useSQLiteContext } from "expo-sqlite";
 import { ChevronLeft } from "lucide-react-native";
+import { useEffect, useMemo, useState } from "react";
 import { Text, View } from "react-native";
 
 import { Container } from "@/components/shared/container";
 import { Button } from "@/components/ui/button";
 import { MarkdownView } from "@/components/ui/markdown-view";
+import { createDrizzleDb } from "@/core/db/repositories/shared";
+import { createSkillRepository } from "@/core/db/repositories/skill-repository";
 import { useConfig } from "@/hooks/use-config";
 import { useTheme } from "@/hooks/use-theme";
 import { isBinaryMimeType } from "@/modules/skills/skill-files";
@@ -14,14 +18,38 @@ const MAX_TEXT_PREVIEW = 50_000;
 export default function SkillFileScreen() {
   const router = useRouter();
   const theme = useTheme();
+  const db = useSQLiteContext();
   const { path, skillId } = useLocalSearchParams<{
     path: string;
     skillId: string;
   }>();
   const { skills } = useConfig();
+  const skillRepository = useMemo(
+    () => createSkillRepository(createDrizzleDb(db)),
+    [db],
+  );
 
   const skill = skills.find((item) => item.id === skillId);
   const file = skill?.skillFiles.find((item) => item.path === path);
+  // The skill list carries file metadata only; load the body for this screen.
+  const [content, setContent] = useState<string | null>(null);
+  useEffect(() => {
+    if (!skill || !path) return;
+    let cancelled = false;
+    setContent(null);
+    void skillRepository
+      .readFile(skill.id, path)
+      .then((loaded) => {
+        if (!cancelled) setContent(loaded?.content ?? "");
+      })
+      .catch(() => {
+        if (!cancelled) setContent("");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [path, skill, skillRepository]);
+
   const binary = file ? isBinaryMimeType(file.mimeType) : false;
   const isMarkdown = Boolean(file?.path.toLowerCase().endsWith(".md"));
 
@@ -40,9 +68,24 @@ export default function SkillFileScreen() {
     );
   }
 
-  const preview = file.content.length > MAX_TEXT_PREVIEW
-    ? `${file.content.slice(0, MAX_TEXT_PREVIEW)}\n… [truncated]`
-    : file.content;
+  if (content === null) {
+    return (
+      <Container includeBottomTabInset={false} scroll contentClassName="gap-sp-4 py-sp-4">
+        <Header
+          title={file.path.split("/").pop() ?? file.path}
+          onBack={() => router.back()}
+          theme={theme.text}
+        />
+        <Text className="font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark">
+          Loading file…
+        </Text>
+      </Container>
+    );
+  }
+
+  const preview = content.length > MAX_TEXT_PREVIEW
+    ? `${content.slice(0, MAX_TEXT_PREVIEW)}\n… [truncated]`
+    : content;
   const renderedPreview = isMarkdown ? stripYamlFrontmatter(preview) : preview;
 
   return (
@@ -61,7 +104,7 @@ export default function SkillFileScreen() {
       ) : isMarkdown ? (
         <>
           <MarkdownView>{renderedPreview}</MarkdownView>
-          {file.content.length > MAX_TEXT_PREVIEW ? (
+          {content.length > MAX_TEXT_PREVIEW ? (
             <Text className="font-sans text-xs text-muted-foreground dark:text-muted-foreground-dark">
               … [truncated]
             </Text>

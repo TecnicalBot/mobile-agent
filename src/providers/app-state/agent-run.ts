@@ -1169,28 +1169,17 @@ export async function executeClaimedAgentRun(
     status: StoredMessage["status"],
     errorMessage: string | null = null,
   ) => {
-    const metadata = buildLiveAssistantMetadata();
-
-    ui.publishSnapshot((current) => {
-      if (current.currentConversation?.id !== conversation.id) {
-        return current;
-      }
-
-      return {
-        ...current,
-        messages: current.messages.map((msg) =>
-          msg.id === activeAssistantMessage.id
-            ? {
-                ...msg,
-                content: assistantText,
-                error: errorMessage,
-                metadata,
-                status,
-              }
-            : msg,
-        ),
-      };
+    // Token updates go to the live-streaming channel only. Replacing
+    // `snapshot.messages` here made every chat-context consumer (sidebar,
+    // settings, hooks) re-render ~10x/second while a reply streamed.
+    ui.publishStreaming(conversation.id, {
+      content: assistantText,
+      conversationId: conversation.id,
+      error: errorMessage,
+      messageId: activeAssistantMessage.id,
+      metadata: buildLiveAssistantMetadata(),
     });
+    void status;
   };
 
   const scheduleSnapshot = (
@@ -3545,6 +3534,9 @@ export async function executeClaimedAgentRun(
     }
 
     runRegistry.clear(run.id);
+    // The final snapshot now carries the settled message; drop the live
+    // overlay so a stale token buffer cannot outlive the run.
+    ui.publishStreaming(conversation.id, null);
     ui.publishApprovals((current) =>
       current.filter((approval) => approval.runId !== run.id),
     );
@@ -3555,6 +3547,7 @@ const SUBAGENT_NOOP_UI: RunUiPublisher = {
   publishApprovals: () => {},
   publishError: () => {},
   publishSnapshot: () => {},
+  publishStreaming: () => {},
 };
 
 export type SubagentParentContext = {

@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { FlashList } from "@shopify/flash-list";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -18,7 +19,6 @@ import {
 import {
   Sidebar,
   SidebarClose,
-  SidebarContent,
   SidebarFooter,
   SidebarGroup,
   SidebarGroupLabel,
@@ -84,6 +84,13 @@ function SessionSectionChevron({
   );
 }
 
+function SidebarRowSeparator() {
+  return <View style={{ height: 4 }} />;
+}
+
+const SIDEBAR_LIST_HEADER_STYLE = { gap: 12, paddingBottom: 4 } as const;
+const SIDEBAR_LIST_CONTENT_STYLE = { paddingBottom: 8 } as const;
+
 export function AppSidebar() {
   const harness = useHarness();
   const opencode = harness.harnesses.opencode;
@@ -132,6 +139,24 @@ export function AppSidebar() {
   const currentConversationId = harness.active
     ? (harness.linkedConversationId ?? currentConversation?.id)
     : currentConversation?.id;
+  const listExtraData = useMemo(
+    () => ({
+      currentConversationId,
+      currentConversationRunStatus,
+      harnessActive: harness.active,
+      harnessLinkedConversationId: harness.linkedConversationId,
+      pinnedCount,
+      runStatusByConversation,
+    }),
+    [
+      currentConversationId,
+      currentConversationRunStatus,
+      harness.active,
+      harness.linkedConversationId,
+      pinnedCount,
+      runStatusByConversation,
+    ],
+  );
 
   const handleExportConversation = useCallback((conversationId: string) => {
     setExportConversationId(conversationId);
@@ -261,211 +286,222 @@ export function AppSidebar() {
             </SidebarClose>
           </View>
         </SidebarHeader>
-        <SidebarContent>
-          <SidebarGroup>
-            <SidebarMenu className="gap-1">
-              <SidebarMenuItem>
-                <SidebarClose asChild>
-                  <SidebarMenuButton
-                    className="!min-h-10 !px-0 !py-sp-1"
-                    isActive={pathname === "/library"}
-                    leftIcon={
-                      <LibraryBig
-                        color={
-                          pathname === "/library"
-                            ? theme.background
-                            : theme.text
-                        }
-                        size={20}
-                      />
-                    }
-                    onPress={() => {
-                      if (pathname !== "/library") {
-                        router.dismissTo("/");
-                        router.push("/library");
-                      }
-                    }}
-                  >
-                    <Text
-                      className={cn(
-                        "font-sans text-lg font-medium",
-                        pathname === "/library"
-                          ? "text-background dark:text-background-dark"
-                          : "text-foreground dark:text-foreground-dark",
-                      )}
-                    >
-                      Library
-                    </Text>
-                  </SidebarMenuButton>
-                </SidebarClose>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarClose asChild>
-                  <SidebarMenuButton
-                    className="!min-h-10 !px-0 !py-sp-1"
-                    isActive={appsActive}
-                    leftIcon={
-                      <LayoutGrid
-                        color={appsActive ? theme.background : theme.text}
-                        size={20}
-                      />
-                    }
-                    onPress={() => {
-                      if (!appsActive) {
-                        router.dismissTo("/");
-                        router.push("/apps" as never);
-                      }
-                    }}
-                  >
-                    <Text
-                      className={cn(
-                        "font-sans text-lg font-medium",
-                        appsActive
-                          ? "text-background dark:text-background-dark"
-                          : "text-foreground dark:text-foreground-dark",
-                      )}
-                    >
-                      Apps
-                    </Text>
-                  </SidebarMenuButton>
-                </SidebarClose>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarClose asChild>
-                  <SidebarMenuButton
-                    className="!min-h-10 !px-0 !py-sp-1"
-                    isActive={agentsActive}
-                    leftIcon={
-                      <Users
-                        color={agentsActive ? theme.background : theme.text}
-                        size={20}
-                      />
-                    }
-                    onPress={() => {
-                      if (!agentsActive) {
-                        router.dismissTo("/");
-                        router.push("/settings/agents");
-                      }
-                    }}
-                  >
-                    <Text
-                      className={cn(
-                        "font-sans text-lg font-medium",
-                        agentsActive
-                          ? "text-background dark:text-background-dark"
-                          : "text-foreground dark:text-foreground-dark",
-                      )}
-                    >
-                      Agents
-                    </Text>
-                  </SidebarMenuButton>
-                </SidebarClose>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </SidebarGroup>
-          {pinnedConversations.length > 0 ? (
-            <SidebarGroup>
-              <SidebarGroupLabel
-                style={{ fontFamily: "Geist_600SemiBold" }}
-                className="!px-0 text-sm font-semibold normal-case tracking-normal text-foreground dark:text-foreground-dark"
-              >
-                Pinned
-              </SidebarGroupLabel>
-              <SidebarMenu>
-                {pinnedConversations.map(renderConversation)}
-              </SidebarMenu>
-            </SidebarGroup>
-          ) : null}
-          {opencode.connected ? (
-            <SidebarGroup>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="OpenCode sessions"
-                accessibilityState={{ expanded: openCodeSessionsOpen }}
-                className="min-h-10 flex-row items-center gap-sp-2"
-                onPress={() => setOpenCodeSessionsOpen((value) => !value)}
-              >
-                <Text
-                  style={{ fontFamily: "Geist_600SemiBold" }}
-                  className="font-sans text-sm font-semibold text-foreground dark:text-foreground-dark"
-                >
-                  OpenCode sessions
-                </Text>
-                <SessionSectionChevron
-                  open={openCodeSessionsOpen}
-                  color={theme.textSecondary}
-                />
-              </Pressable>
-              {openCodeSessionsOpen ? (
-                <SidebarMenu>
-                  {opencode.sessions.map((session) => (
-                    <SidebarMenuItem key={session.id}>
+        <View className="flex-1">
+          <FlashList
+            contentContainerStyle={SIDEBAR_LIST_CONTENT_STYLE}
+            data={otherConversations}
+            drawDistance={200}
+            extraData={listExtraData}
+            ItemSeparatorComponent={SidebarRowSeparator}
+            keyExtractor={(conversation) => conversation.id}
+            ListHeaderComponent={
+              <View style={SIDEBAR_LIST_HEADER_STYLE}>
+                <SidebarGroup>
+                  <SidebarMenu className="gap-1">
+                    <SidebarMenuItem>
                       <SidebarClose asChild>
                         <SidebarMenuButton
-                          isActive={
-                            opencode.active && opencode.sessionID === session.id
+                          className="!min-h-10 !px-0 !py-sp-1"
+                          isActive={pathname === "/library"}
+                          leftIcon={
+                            <LibraryBig
+                              color={
+                                pathname === "/library"
+                                  ? theme.background
+                                  : theme.text
+                              }
+                              size={20}
+                            />
                           }
                           onPress={() => {
-                            void harness
-                              .selectSession(session.id)
-                              .then(() => router.dismissTo("/"));
+                            if (pathname !== "/library") {
+                              router.dismissTo("/");
+                              router.push("/library");
+                            }
                           }}
                         >
                           <Text
-                            numberOfLines={1}
                             className={cn(
-                              "flex-1 font-sans text-sm",
-                              opencode.active && opencode.sessionID === session.id
+                              "font-sans text-lg font-medium",
+                              pathname === "/library"
                                 ? "text-background dark:text-background-dark"
                                 : "text-foreground dark:text-foreground-dark",
                             )}
                           >
-                            {session.title || "OpenCode chat"}
+                            Library
                           </Text>
                         </SidebarMenuButton>
                       </SidebarClose>
                     </SidebarMenuItem>
-                  ))}
-                  {opencode.sessions.length === 0 ? (
-                    <Text className="font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark">
-                      No sessions yet
-                    </Text>
-                  ) : null}
-                </SidebarMenu>
-              ) : null}
-            </SidebarGroup>
-          ) : null}
-          <SidebarGroup>
-            <SidebarGroupLabel
-              style={{ fontFamily: "Geist_600SemiBold" }}
-              className="!px-0 text-sm font-semibold normal-case tracking-normal text-foreground dark:text-foreground-dark"
-            >
-              Chats
-            </SidebarGroupLabel>
-            <SidebarMenu>
-              {otherConversations.map(renderConversation)}
-              {conversations.length === 0 ? (
-                <SidebarMenuItem>
-                  {hydrating ? (
-                    <View className="flex-row items-center gap-sp-2 px-sp-2 py-sp-2">
-                      <ActivityIndicator
-                        color={theme.textSecondary}
-                        size="small"
-                      />
-                      <Text className="font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark">
-                        Loading chats…
+                    <SidebarMenuItem>
+                      <SidebarClose asChild>
+                        <SidebarMenuButton
+                          className="!min-h-10 !px-0 !py-sp-1"
+                          isActive={appsActive}
+                          leftIcon={
+                            <LayoutGrid
+                              color={appsActive ? theme.background : theme.text}
+                              size={20}
+                            />
+                          }
+                          onPress={() => {
+                            if (!appsActive) {
+                              router.dismissTo("/");
+                              router.push("/apps" as never);
+                            }
+                          }}
+                        >
+                          <Text
+                            className={cn(
+                              "font-sans text-lg font-medium",
+                              appsActive
+                                ? "text-background dark:text-background-dark"
+                                : "text-foreground dark:text-foreground-dark",
+                            )}
+                          >
+                            Apps
+                          </Text>
+                        </SidebarMenuButton>
+                      </SidebarClose>
+                    </SidebarMenuItem>
+                    <SidebarMenuItem>
+                      <SidebarClose asChild>
+                        <SidebarMenuButton
+                          className="!min-h-10 !px-0 !py-sp-1"
+                          isActive={agentsActive}
+                          leftIcon={
+                            <Users
+                              color={agentsActive ? theme.background : theme.text}
+                              size={20}
+                            />
+                          }
+                          onPress={() => {
+                            if (!agentsActive) {
+                              router.dismissTo("/");
+                              router.push("/settings/agents");
+                            }
+                          }}
+                        >
+                          <Text
+                            className={cn(
+                              "font-sans text-lg font-medium",
+                              agentsActive
+                                ? "text-background dark:text-background-dark"
+                                : "text-foreground dark:text-foreground-dark",
+                            )}
+                          >
+                            Agents
+                          </Text>
+                        </SidebarMenuButton>
+                      </SidebarClose>
+                    </SidebarMenuItem>
+                  </SidebarMenu>
+                </SidebarGroup>
+                {pinnedConversations.length > 0 ? (
+                  <SidebarGroup>
+                    <SidebarGroupLabel
+                      style={{ fontFamily: "Geist_600SemiBold" }}
+                      className="!px-0 text-sm font-semibold normal-case tracking-normal text-foreground dark:text-foreground-dark"
+                    >
+                      Pinned
+                    </SidebarGroupLabel>
+                    <SidebarMenu>
+                      {pinnedConversations.map(renderConversation)}
+                    </SidebarMenu>
+                  </SidebarGroup>
+                ) : null}
+                {opencode.connected ? (
+                  <SidebarGroup>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="OpenCode sessions"
+                      accessibilityState={{ expanded: openCodeSessionsOpen }}
+                      className="min-h-10 flex-row items-center gap-sp-2"
+                      onPress={() => setOpenCodeSessionsOpen((value) => !value)}
+                    >
+                      <Text
+                        style={{ fontFamily: "Geist_600SemiBold" }}
+                        className="font-sans text-sm font-semibold text-foreground dark:text-foreground-dark"
+                      >
+                        OpenCode sessions
                       </Text>
-                    </View>
-                  ) : (
-                    <Text className="px-sp-2 font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark">
-                      No chats yet. Start a new conversation.
-                    </Text>
-                  )}
-                </SidebarMenuItem>
-              ) : null}
-            </SidebarMenu>
-          </SidebarGroup>
-        </SidebarContent>
+                      <SessionSectionChevron
+                        open={openCodeSessionsOpen}
+                        color={theme.textSecondary}
+                      />
+                    </Pressable>
+                    {openCodeSessionsOpen ? (
+                      <SidebarMenu>
+                        {opencode.sessions.map((session) => (
+                          <SidebarMenuItem key={session.id}>
+                            <SidebarClose asChild>
+                              <SidebarMenuButton
+                                isActive={
+                                  opencode.active && opencode.sessionID === session.id
+                                }
+                                onPress={() => {
+                                  void harness
+                                    .selectSession(session.id)
+                                    .then(() => router.dismissTo("/"));
+                                }}
+                              >
+                                <Text
+                                  numberOfLines={1}
+                                  className={cn(
+                                    "flex-1 font-sans text-sm",
+                                    opencode.active && opencode.sessionID === session.id
+                                      ? "text-background dark:text-background-dark"
+                                      : "text-foreground dark:text-foreground-dark",
+                                  )}
+                                >
+                                  {session.title || "OpenCode chat"}
+                                </Text>
+                              </SidebarMenuButton>
+                            </SidebarClose>
+                          </SidebarMenuItem>
+                        ))}
+                        {opencode.sessions.length === 0 ? (
+                          <Text className="font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark">
+                            No sessions yet
+                          </Text>
+                        ) : null}
+                      </SidebarMenu>
+                    ) : null}
+                  </SidebarGroup>
+                ) : null}
+                <SidebarGroup>
+                  <SidebarGroupLabel
+                    style={{ fontFamily: "Geist_600SemiBold" }}
+                    className="!px-0 text-sm font-semibold normal-case tracking-normal text-foreground dark:text-foreground-dark"
+                  >
+                    Chats
+                  </SidebarGroupLabel>
+                  {conversations.length === 0 ? (
+                    <SidebarMenuItem>
+                      {hydrating ? (
+                        <View className="flex-row items-center gap-sp-2 px-sp-2 py-sp-2">
+                          <ActivityIndicator
+                            color={theme.textSecondary}
+                            size="small"
+                          />
+                          <Text className="font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark">
+                            Loading chats…
+                          </Text>
+                        </View>
+                      ) : (
+                        <Text className="px-sp-2 font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark">
+                          No chats yet. Start a new conversation.
+                        </Text>
+                      )}
+                    </SidebarMenuItem>
+                  ) : null}
+                </SidebarGroup>
+              </View>
+            }
+            renderItem={({ item }) => renderConversation(item)}
+            showsVerticalScrollIndicator={false}
+          />
+        </View>
         <SidebarFooter className="pt-0">
           <View className="border-t border-border pt-sp-2 dark:border-border-dark">
             <SidebarClose asChild>

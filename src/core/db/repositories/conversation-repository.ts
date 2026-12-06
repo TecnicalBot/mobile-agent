@@ -1,4 +1,4 @@
-import { desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, isNull, ne, notExists, sql } from "drizzle-orm";
 import * as Crypto from "expo-crypto";
 
 import { nowIso } from "@/core/db/repositories/shared";
@@ -6,7 +6,7 @@ import type {
   AppDatabase,
   ConversationRepository,
 } from "@/core/db/repositories/types";
-import { conversations } from "@/core/db/schema";
+import { conversations, messages } from "@/core/db/schema";
 
 export function createConversationRepository(
   db: AppDatabase,
@@ -68,6 +68,22 @@ export function createConversationRepository(
     },
     async deleteById(id) {
       await db.delete(conversations).where(eq(conversations.id, id));
+    },
+    async deleteEmptyNewChats(activeConversationId) {
+      // One statement replaces the old list-per-conversation cleanup that ran
+      // on every launch (and every resume) and got slower with each draft.
+      await db.delete(conversations).where(
+        and(
+          eq(conversations.title, "New chat"),
+          ne(conversations.id, activeConversationId ?? ""),
+          notExists(
+            db
+              .select({ one: sql`1` })
+              .from(messages)
+              .where(eq(messages.conversationId, conversations.id)),
+          ),
+        ),
+      );
     },
     async list() {
       return db

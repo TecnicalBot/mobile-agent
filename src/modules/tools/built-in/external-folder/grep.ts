@@ -4,6 +4,7 @@ import { z } from "zod";
 import { createExternalFolderService } from "@/core/services/external-folder/external-folder-service";
 import { createRecord, summarizeValue } from "@/modules/tools/built-in/shared";
 import {
+  DEFAULT_IGNORED_DIR_NAMES,
   formatGrepMatches,
   matchesGlob,
   scanFilesForQuery,
@@ -45,11 +46,22 @@ export function createExternalGrepTool({
     inputSchema: z.object({
       glob: z.string().trim().max(200).optional(),
       includeContent: z.boolean().optional(),
+      includeIgnored: z
+        .boolean()
+        .optional()
+        .describe("Also search node_modules, .git, dist and other build folders."),
       maxResults: z.number().int().positive().max(MAX_RESULTS_LIMIT).optional(),
       path: z.string().trim().optional(),
       query: z.string().trim().min(2).max(200),
     }),
-    execute: async ({ glob, includeContent, maxResults, path, query }) => {
+    execute: async ({
+      glob,
+      includeContent,
+      includeIgnored,
+      maxResults,
+      path,
+      query,
+    }) => {
       const inputSummary = summarizeValue({
         glob: glob ?? null,
         path: path ?? null,
@@ -74,6 +86,9 @@ export function createExternalGrepTool({
             }
 
             if (entry.kind === "directory") {
+              if (!includeIgnored && DEFAULT_IGNORED_DIR_NAMES.has(entry.name)) {
+                continue;
+              }
               await walk(entry.path, depth + 1);
               continue;
             }

@@ -51,6 +51,8 @@ import {
   TextInput,
   useWindowDimensions,
   View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from "react-native";
 import {
   KeyboardController,
@@ -157,6 +159,7 @@ import { cn } from "@/core/utils";
 import { useAppState } from "@/hooks/use-app-state";
 import { useChat } from "@/hooks/use-chat";
 import { useChatInfo } from "@/hooks/use-chat-info";
+import { useLiveStreamingMessage } from "@/providers/app-state";
 import { useConfig } from "@/hooks/use-config";
 import { useTheme } from "@/hooks/use-theme";
 import { useHarness } from "@/providers/harness-state";
@@ -285,6 +288,17 @@ function messageItemType(message: StoredMessage) {
   return message.role;
 }
 
+function sameMessageRefs(
+  left: readonly StoredMessage[],
+  right: readonly StoredMessage[],
+) {
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) return false;
+  }
+  return true;
+}
+
 const CHAT_VISIBLE_CONTENT_POSITION = {
   disabled: false,
   // Measure the newest rows first rather than jumping across estimated heights
@@ -381,6 +395,8 @@ export default function Screen() {
     editAndResendMessage,
     createSavedPrompt,
     messages,
+    messagesHasMore,
+    loadOlderMessages,
     pendingInputs,
     cancelPendingInput,
     pendingToolApproval,
@@ -411,6 +427,38 @@ export default function Screen() {
     selectConversation,
     setConversationAgent,
   } = useChat();
+  // Token deltas live in their own context so only this screen re-renders
+  // while a reply streams. Overlay them on the persisted list for rendering;
+  // handlers keep using the persisted `messages` ref below.
+  const liveStreamingMessage = useLiveStreamingMessage(
+    harness.active ? null : currentConversation?.id,
+  );
+  const displayMessages = useMemo(() => {
+    if (!liveStreamingMessage) return messages;
+    return messages.map((message) =>
+      message.id === liveStreamingMessage.messageId
+        ? {
+            ...message,
+            content: liveStreamingMessage.content,
+            error: liveStreamingMessage.error,
+            metadata: liveStreamingMessage.metadata ?? message.metadata,
+          }
+        : message,
+    );
+  }, [liveStreamingMessage, messages]);
+  // Load older history only once the user reaches the top of the loaded
+  // window; mounting at the end must not backfill the whole transcript.
+  const handleMessageScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      if (!messagesHasMore || harness.active) return;
+      const { contentOffset, contentSize, layoutMeasurement } =
+        event.nativeEvent;
+      if (contentOffset.y > 160) return;
+      if (contentSize.height <= layoutMeasurement.height + 1) return;
+      void loadOlderMessages();
+    },
+    [harness.active, loadOlderMessages, messagesHasMore],
+  );
   const sqlite = useSQLiteContext();
 
   // The chat header's folder button opens a drawer of this chat's own media and
@@ -548,12 +596,12 @@ export default function Screen() {
   );
   const isSubagentConversation =
     currentConversation?.relationshipToParent === "subagent";
-  const latestUserMessageId = useMemo(
-    () =>
-      [...messages].reverse().find((message) => message.role === "user")?.id ??
-      null,
-    [messages],
-  );
+  const latestUserMessageId = useMemo(() => {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      if (messages[index].role === "user") return messages[index].id;
+    }
+    return null;
+  }, [messages]);
   const latestContextBreakdown = useMemo(() => {
     for (let index = messages.length - 1; index >= 0; index -= 1) {
       const breakdown = messages[index].metadata?.contextBreakdown;
@@ -561,10 +609,43 @@ export default function Screen() {
     }
     return null;
   }, [messages]);
-  const assistantResponseFooters = useMemo(
-    () => getAssistantResponseFooters(messages),
-    [messages],
-  );
+  // Keep footer props stable across metadata updates: completed rows keep
+  // identity (and their memoized markdown) while a reply streams.
+  const streamingBlankRef = useRef(new Map<string, StoredMessage>());
+  const footerCacheRef = useRef<{
+    source: StoredMessage[];
+    footers: Map<string, string>;
+  } | null>(null);
+  const assistantResponseFooters = (() => {
+    const blanks = streamingBlankRef.current;
+    const liveStreamingIds = new Set<string>();
+    const source = messages.map((message) => {
+      if (message.status !== "streaming") return message;
+      liveStreamingIds.add(message.id);
+      const blank = blanks.get(message.id);
+      if (
+        blank &&
+        blank.role === message.role &&
+        blank.metadata?.runId === message.metadata?.runId
+      ) {
+        return blank;
+      }
+      const nextBlank = { ...message, content: "" };
+      blanks.set(message.id, nextBlank);
+      return nextBlank;
+    });
+    for (const id of blanks.keys()) {
+      if (!liveStreamingIds.has(id)) blanks.delete(id);
+    }
+
+    const cached = footerCacheRef.current;
+    if (cached && sameMessageRefs(cached.source, source)) {
+      return cached.footers;
+    }
+    const footers = getAssistantResponseFooters(source);
+    footerCacheRef.current = { source, footers };
+    return footers;
+  })();
   // Prompts waiting for delivery (steer or queue) in the open chat only.
   const currentPendingInputs = useMemo(
     () =>
@@ -715,6 +796,14 @@ export default function Screen() {
   const handleOpenMcpSettings = useCallback(() => {
     router.push("/settings/mcp" as never);
   }, [router]);
+  // `useChat()` returns a new selectConversation per render; a ref keeps the
+  // callback identity stable so memoized message rows are not invalidated on
+  // every streaming token.
+  const selectConversationRef = useRef(selectConversation);
+  selectConversationRef.current = selectConversation;
+  const handleOpenConversation = useCallback((conversationId: string) => {
+    void selectConversationRef.current(conversationId);
+  }, []);
   const renderMessage = useCallback(
     ({ item: message }: { item: StoredMessage }) => (
       <ChatMessage
@@ -726,9 +815,7 @@ export default function Screen() {
         showFooter={assistantResponseFooters.has(message.id)}
         speechContent={message.status === "streaming" ? undefined : assistantResponseFooters.get(message.id)}
         onEditMessage={handleEditMessage}
-        onOpenConversation={(conversationId) => {
-          void selectConversation(conversationId);
-        }}
+        onOpenConversation={handleOpenConversation}
         onRegenerate={handleRegenerate}
         onSavePrompt={handleSavePrompt}
         workspaceFiles={workspaceFiles}
@@ -739,11 +826,11 @@ export default function Screen() {
       currentConversationBusy,
       currentConversationRunStatus,
       handleEditMessage,
+      handleOpenConversation,
       handleRegenerate,
       handleSavePrompt,
       latestUserMessageId,
       assistantResponseFooters,
-      selectConversation,
       workspaceFiles,
     ],
   );
@@ -834,13 +921,14 @@ export default function Screen() {
                   <>
                     <MessageScrollerList
                       contentContainerClassName="pt-6 pb-11"
-                      data={messages}
+                      data={displayMessages}
                       drawDistance={800}
                       getItemType={messageItemType}
                       maintainVisibleContentPosition={CHAT_VISIBLE_CONTENT_POSITION}
                       removeClippedSubviews={false}
                       keyExtractor={messageKeyExtractor}
                       renderItem={renderMessage}
+                      onScroll={handleMessageScroll}
                       showsVerticalScrollIndicator={false}
                       ListEmptyComponent={
                         currentModel ? (

@@ -1,21 +1,16 @@
 import * as Crypto from "expo-crypto";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, notInArray } from "drizzle-orm";
 
 import { agentRuns } from "@/core/db/schema";
 import { nowIso } from "@/core/db/repositories/shared";
+import { ACTIVE_AGENT_RUN_STATUSES } from "@/modules/runtime/run-manager";
 import type { AgentRunStatus } from "@/core/types/app-state";
 import type {
   AgentRunRepository,
   AppDatabase,
 } from "@/core/db/repositories/types";
 
-const ACTIVE_RUN_STATUSES: AgentRunStatus[] = [
-  "queued",
-  "running",
-  "waiting_for_approval",
-  "waiting_for_question",
-  "resumable",
-];
+const ACTIVE_RUN_STATUSES: AgentRunStatus[] = ACTIVE_AGENT_RUN_STATUSES;
 
 export function createAgentRunRepository(db: AppDatabase): AgentRunRepository {
   return {
@@ -84,6 +79,44 @@ export function createAgentRunRepository(db: AppDatabase): AgentRunRepository {
     },
     async list() {
       return db.select().from(agentRuns).orderBy(desc(agentRuns.updatedAt));
+    },
+    async listRecent(limit) {
+      const [recent, active] = await Promise.all([
+        db
+          .select()
+          .from(agentRuns)
+          .orderBy(desc(agentRuns.updatedAt))
+          .limit(limit),
+        // Active runs must never fall out of the state window just because a
+        // long history pushed them past the limit.
+        db
+          .select()
+          .from(agentRuns)
+          .where(inArray(agentRuns.status, ACTIVE_RUN_STATUSES)),
+      ]);
+      const byId = new Map<string, (typeof recent)[number]>();
+      for (const run of recent) byId.set(run.id, run);
+      for (const run of active) byId.set(run.id, run);
+      return [...byId.values()].sort((left, right) =>
+        right.updatedAt.localeCompare(left.updatedAt),
+      );
+    },
+    async pruneCompleted(keep) {
+      const retained = await db
+        .select({ id: agentRuns.id })
+        .from(agentRuns)
+        .where(notInArray(agentRuns.status, ACTIVE_RUN_STATUSES))
+        .orderBy(desc(agentRuns.updatedAt))
+        .limit(keep);
+      const keepIds = retained.map((run) => run.id);
+      await db
+        .delete(agentRuns)
+        .where(
+          and(
+            notInArray(agentRuns.status, ACTIVE_RUN_STATUSES),
+            keepIds.length > 0 ? notInArray(agentRuns.id, keepIds) : undefined,
+          ),
+        );
     },
     async update(id, input) {
       const current = (

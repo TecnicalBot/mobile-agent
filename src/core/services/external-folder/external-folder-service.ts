@@ -169,6 +169,19 @@ async function waitForCondition(
   throw new Error(errorMessage);
 }
 
+/**
+ * A completed write returns a live handle, so checking it is O(1). The old
+ * list-and-poll verification re-listed the parent folder up to five times
+ * (with 150 ms sleeps) after every single write.
+ */
+function assertWrittenFileVisible(file: File, relativePath: string) {
+  if (!file.exists) {
+    throw new Error(
+      `The file "${relativePath}" was not visible after the write completed.`,
+    );
+  }
+}
+
 async function assertFileVisible(session: ExternalFolderSession, path: string) {
   const parts = splitRelativePath(path);
   const name = parts[parts.length - 1];
@@ -344,7 +357,7 @@ export function createExternalFolderService() {
       }
 
       file.write(content);
-      await assertFileVisible(session, getEntryPath(parentPath, actualName));
+      assertWrittenFileVisible(file, getEntryPath(parentPath, actualName));
 
       return {
         path: getEntryPath(parentPath, actualName),
@@ -381,7 +394,7 @@ export function createExternalFolderService() {
       }
 
       file.write(content, { append: mode === "append" });
-      await assertFileVisible(session, getEntryPath(parentPath, actualName));
+      assertWrittenFileVisible(file, getEntryPath(parentPath, actualName));
 
       return {
         path: getEntryPath(parentPath, actualName),
@@ -724,7 +737,7 @@ async function writeBytesToFile(
   }
 
   file.write(bytes);
-  await assertFileVisible(session, getEntryPath(parentPath, actualName));
+  assertWrittenFileVisible(file, getEntryPath(parentPath, actualName));
 
   return {
     path: getEntryPath(parentPath, actualName),

@@ -3,6 +3,7 @@ import type { Dispatch, SetStateAction } from "react";
 import { appendChatRenderError } from "@/core/services/chat-diagnostics";
 import type {
   AppStateSnapshot,
+  MessageMetadata,
   PendingToolApproval,
 } from "@/core/types/app-state";
 
@@ -17,6 +18,19 @@ export function isUiProjectionFailure(error: unknown): boolean {
   );
 }
 
+/**
+ * Live token content for one streaming assistant message. Kept out of the
+ * snapshot/chat context so a token only re-renders the chat screen (which
+ * overlays it), not every `useChat()` consumer such as the sidebar.
+ */
+export type LiveStreamingMessage = {
+  content: string;
+  conversationId: string;
+  error: string | null;
+  messageId: string;
+  metadata: MessageMetadata | null;
+};
+
 export type RunUiPublisher = {
   publishSnapshot: (
     updater: (current: AppStateSnapshot) => AppStateSnapshot,
@@ -26,6 +40,10 @@ export type RunUiPublisher = {
   publishApprovals: (
     updater: (current: PendingToolApproval[]) => PendingToolApproval[],
   ) => void;
+  publishStreaming: (
+    conversationId: string,
+    message: LiveStreamingMessage | null,
+  ) => void;
 };
 
 export function createRunUiPublisher(input: {
@@ -33,6 +51,10 @@ export function createRunUiPublisher(input: {
   setError: Dispatch<SetStateAction<string | null>>;
   setPendingToolApprovals: Dispatch<SetStateAction<PendingToolApproval[]>>;
   setSnapshot: Dispatch<SetStateAction<AppStateSnapshot>>;
+  setStreamingMessage: (
+    conversationId: string,
+    message: LiveStreamingMessage | null,
+  ) => void;
 }): RunUiPublisher {
   let streamingProjectionFailures = 0;
   let blackedOut = false;
@@ -86,5 +108,16 @@ export function createRunUiPublisher(input: {
     }
   };
 
-  return { publishApprovals, publishError, publishSnapshot };
+  const publishStreaming: RunUiPublisher["publishStreaming"] = (
+    conversationId,
+    message,
+  ) => {
+    try {
+      input.setStreamingMessage(conversationId, message);
+    } catch (error) {
+      reportProjectionFailure("streaming", error);
+    }
+  };
+
+  return { publishApprovals, publishError, publishSnapshot, publishStreaming };
 }

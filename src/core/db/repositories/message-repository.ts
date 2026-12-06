@@ -1,5 +1,5 @@
 import * as Crypto from "expo-crypto";
-import { eq, sql } from "drizzle-orm";
+import { and, desc, eq, lt, sql } from "drizzle-orm";
 
 import { messages } from "@/core/db/schema";
 import { nowIso } from "@/core/db/repositories/shared";
@@ -56,6 +56,29 @@ export function createMessageRepository(db: AppDatabase): MessageRepository {
         .from(messages)
         .where(eq(messages.conversationId, conversationId))
         .orderBy(messages.sequence);
+    },
+    async listRecentByConversation(conversationId, limit) {
+      const rows = await db
+        .select()
+        .from(messages)
+        .where(eq(messages.conversationId, conversationId))
+        .orderBy(desc(messages.sequence))
+        .limit(limit);
+      return rows.reverse();
+    },
+    async listByConversationBefore(conversationId, beforeSequence, limit) {
+      const rows = await db
+        .select()
+        .from(messages)
+        .where(
+          and(
+            eq(messages.conversationId, conversationId),
+            lt(messages.sequence, beforeSequence),
+          ),
+        )
+        .orderBy(desc(messages.sequence))
+        .limit(limit);
+      return rows.reverse();
     },
     async listStreaming() {
       return db

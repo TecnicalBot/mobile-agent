@@ -83,7 +83,6 @@ export async function resolveConfig(
   options: { discoverRemote?: boolean } = {},
 ) {
   const discoverRemote = options.discoverRemote ?? true;
-  const providerCredentialMap = new Map<string, boolean>();
   let activeModelSelection: ReturnType<typeof parseModelRef> | null = null;
 
   if (input.settings.activeModelRef) {
@@ -94,12 +93,14 @@ export async function resolveConfig(
     }
   }
 
-  for (const provider of input.providers) {
-    providerCredentialMap.set(
-      provider.id,
-      await secureSecretStore.hasProviderCredential(provider),
-    );
-  }
+  const providerCredentialMap = new Map(
+    await Promise.all(
+      input.providers.map(async (provider) => [
+        provider.id,
+        await secureSecretStore.hasProviderCredential(provider),
+      ] as const),
+    ),
+  );
 
   const activeProviderIds = input.providers
     .filter((provider) => providerCredentialMap.get(provider.id) === true)

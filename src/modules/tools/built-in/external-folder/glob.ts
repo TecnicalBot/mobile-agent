@@ -5,6 +5,7 @@ import { createExternalFolderService } from "@/core/services/external-folder/ext
 import type { ExternalFolderToolFactoryParams } from "@/modules/tools/built-in/external-folder/types";
 import { createRecord, summarizeValue } from "@/modules/tools/built-in/shared";
 import {
+  DEFAULT_IGNORED_DIR_NAMES,
   formatGlobFiles,
   matchesGlob,
 } from "@/modules/tools/built-in/search-core";
@@ -24,11 +25,15 @@ export function createExternalGlobTool({
     description:
       "Find files inside the granted external folder by glob pattern. Returns concise file paths relative to the folder root. Supports * (within a folder segment), ** (across folders) and ?. For example **/*.ts matches .ts files in any folder while *.ts only matches files at the root. Read-only.",
     inputSchema: z.object({
+      includeIgnored: z
+        .boolean()
+        .optional()
+        .describe("Also search node_modules, .git, dist and other build folders."),
       maxResults: z.number().int().positive().max(MAX_RESULTS_LIMIT).optional(),
       path: z.string().trim().optional(),
       pattern: z.string().trim().min(1).max(200),
     }),
-    execute: async ({ maxResults, path, pattern }) => {
+    execute: async ({ includeIgnored, maxResults, path, pattern }) => {
       const inputSummary = summarizeValue({
         path: path ?? null,
         pattern,
@@ -51,6 +56,9 @@ export function createExternalGlobTool({
             }
 
             if (entry.kind === "directory") {
+              if (!includeIgnored && DEFAULT_IGNORED_DIR_NAMES.has(entry.name)) {
+                continue;
+              }
               await walk(entry.path, depth + 1);
               continue;
             }

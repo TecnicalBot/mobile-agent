@@ -95,6 +95,7 @@ export const messages = sqliteTable(
       table.conversationId,
       table.sequence,
     ),
+    index("idx_messages_status").on(table.status),
   ],
 );
 

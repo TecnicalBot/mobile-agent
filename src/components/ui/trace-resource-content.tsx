@@ -4,6 +4,7 @@ import { useSQLiteContext } from "expo-sqlite";
 
 import { CodeBlock, CodeBlockContent } from "@/components/ui/code-block";
 import { createDrizzleDb } from "@/core/db/repositories/shared";
+import { createSkillRepository } from "@/core/db/repositories/skill-repository";
 import { createWorkspaceRepository } from "@/core/db/repositories/workspace-repository";
 import { createWorkspaceFileService, isDocumentWorkspaceFile, isTextWorkspaceFile } from "@/core/services/workspace-file-service";
 import type { ToolExecutionRecord, WorkspaceFile } from "@/core/types/app-state";
@@ -18,15 +19,35 @@ export function TraceResourceContent({ record }: { record: ToolExecutionRecord }
   const db = useSQLiteContext();
   const { skills, workspaceFiles } = useChat();
   const repository = useMemo(() => createWorkspaceRepository(createDrizzleDb(db)), [db]);
+  const skillRepository = useMemo(() => createSkillRepository(createDrizzleDb(db)), [db]);
   const service = useMemo(() => createWorkspaceFileService(repository), [repository]);
   const reference = useMemo(() => readToolResourceReference(record), [record]);
   const skill = reference.skillName
     ? skills.find((item) => skillSlugMatches(item, reference.skillName!))
     : undefined;
+  const [skillFileText, setSkillFileText] = useState<string | undefined>();
+  useEffect(() => {
+    if (record.toolName !== "skillReadFile" || !skill || !reference.path) {
+      return;
+    }
+    let cancelled = false;
+    setSkillFileText(undefined);
+    void skillRepository
+      .readFile(skill.id, reference.path)
+      .then((file) => {
+        if (!cancelled) setSkillFileText(file?.content);
+      })
+      .catch(() => {
+        if (!cancelled) setSkillFileText(undefined);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [record.toolName, reference.path, skill, skillRepository]);
   const skillText = record.toolName === "skill"
     ? skill?.instructions
     : record.toolName === "skillReadFile"
-      ? skill?.skillFiles.find((item) => item.path === reference.path)?.content
+      ? skillFileText
       : undefined;
   const knownFile = workspaceFiles.find((item) => reference.fileId
     ? item.id === reference.fileId
@@ -38,7 +59,11 @@ export function TraceResourceContent({ record }: { record: ToolExecutionRecord }
     setResult(undefined);
     if (record.toolName === "skill" || record.toolName === "skillReadFile") return;
     void (async () => {
-      const file = knownFile ?? (reference.fileId ? await repository.getById(reference.fileId) : null);
+      // Lists are metadata-only now; read the full row for document sources.
+      const file =
+        (reference.fileId
+          ? await repository.getById(reference.fileId)
+          : null) ?? knownFile;
       if (!file) throw new Error("This file is no longer available.");
       const readable = isTextWorkspaceFile(file) || isDocumentWorkspaceFile(file);
       // Do not allocate huge originals simply to expand a trace row.

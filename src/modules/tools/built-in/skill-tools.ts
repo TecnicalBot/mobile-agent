@@ -160,14 +160,28 @@ export function createSkillTools(input: {
             };
           }
 
-          const file = skill.skillFiles.find((item) => item.path === path);
+          const fileMeta = skill.skillFiles.find((item) => item.path === path);
+
+          if (!fileMeta) {
+            return {
+              found: false,
+              name: skill.title,
+              availableFiles: skill.skillFiles.map((item) => item.path),
+              message: `No file "${path}" found in skill "${skill.title}". Use one of the available files or read the skill to list them.`,
+            };
+          }
+
+          // Lists carry metadata only; read the body when the model asks for it.
+          const file = fileMeta.content
+            ? fileMeta
+            : await repository.readFile(skill.id, path);
 
           if (!file) {
             return {
               found: false,
               name: skill.title,
               availableFiles: skill.skillFiles.map((item) => item.path),
-              message: `No file "${path}" found in skill "${skill.title}". Use one of the available files or read the skill to list them.`,
+              message: `The file "${path}" could not be read from skill "${skill.title}".`,
             };
           }
 

@@ -22,6 +22,11 @@ export const ACTIVE_AGENT_RUN_STATUSES: AgentRunStatus[] = [
   "retrying",
 ];
 
+/** Agent runs loaded into app state on hydrate. */
+export const AGENT_RUN_STATE_LIMIT = 250;
+/** Completed runs kept in SQLite after a prune sweep. */
+export const AGENT_RUN_RETENTION = 500;
+
 export function isActiveAgentRunStatus(status: AgentRunStatus) {
   return ACTIVE_AGENT_RUN_STATUSES.includes(status);
 }

@@ -802,11 +802,13 @@ function startTunnel(port, host = "127.0.0.1") {
 
 function pairingPayload(entries, opencode = null) {
   const now = Date.now();
+  // Keep the QR compact: the app reads only `expiresAt`, `name`, `bridges`,
+  // and `opencode`. `issuedAt` would add modules without being used, and the
+  // terminal QR grows quickly with every byte.
   return {
     v: 1,
     type: PAIRING_TYPE,
     name: hostname(),
-    issuedAt: now,
     expiresAt: Math.min(
       now + PAIRING_TTL_MS,
       ...entries.map((entry) => entry.expiresAt),
@@ -962,7 +964,9 @@ function issuePairingCode(store) {
   for (const [code, expiresAt] of store) {
     if (expiresAt <= now) store.delete(code);
   }
-  const code = randomBytes(18).toString("base64url");
+  // Single-use, five-minute, and rate-limited: 96 bits is plenty and keeps
+  // the QR payload short (16 base64url characters instead of 24).
+  const code = randomBytes(12).toString("base64url");
   const expiresAt = now + PAIRING_TTL_MS;
   store.set(code, expiresAt);
   return { code, expiresAt };
@@ -981,7 +985,7 @@ function issuePairingLink(store, payload) {
   for (const [code, entry] of store) {
     if (entry.expiresAt <= now) store.delete(code);
   }
-  const code = randomBytes(18).toString("base64url");
+  const code = randomBytes(12).toString("base64url");
   const expiresAt = now + PAIRING_TTL_MS;
   store.set(code, { expiresAt, payload });
   return { code, expiresAt };
@@ -2211,6 +2215,28 @@ async function waitForBridgeHealth(port, token, host, timeoutMs = 20_000) {
   return false;
 }
 
+/**
+ * `opencode pair` succeeds once the service mints a code, but the URL it
+ * advertises can still be a LAN address or a tunnel that is not reachable yet.
+ * Probe the same endpoint the app uses so a dead code never reaches the QR.
+ * Any response below 500 proves the server is up; 401/404 still means reachable.
+ */
+async function waitForOpenCodeHealth(url, timeoutMs = 10_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(new URL("/api/info", url), {
+        signal: AbortSignal.timeout(1500),
+      });
+      if (response.status < 500) return true;
+    } catch {
+      // The tunnel or server may still be coming up.
+    }
+    await delay(250);
+  }
+  return false;
+}
+
 async function requestBridgePairingCode(port, token, host) {
   const response = await fetch(`${localBridgeUrl(host, port)}/pair/request`, {
     method: "POST",
@@ -2318,7 +2344,15 @@ async function reportAllBridges(
           isShuttingDown,
         })
       : null;
-  const pairedOpenCode = opencode && !opencode.error ? opencode : null;
+  let pairedOpenCode = opencode && !opencode.error ? opencode : null;
+  // Match the ACP bridges: only advertise OpenCode once its advertised URL
+  // actually answers, so a dead pairing code never ends up in the QR or link.
+  if (pairedOpenCode && !(await waitForOpenCodeHealth(pairedOpenCode.url))) {
+    opencode.error = new Error(
+      `OpenCode did not respond at ${pairedOpenCode.url}. Start OpenCode with \`opencode service start\` and try again.`,
+    );
+    pairedOpenCode = null;
+  }
 
   const labelWidth = Math.max(
     ...results.map(({ profile }) => profile.label.length),
@@ -2393,6 +2427,7 @@ async function reportAllBridges(
         const coordinator = results.find(
           (result) => result.ready && result.url,
         );
+        let linkPrinted = false;
         if (coordinator?.url) {
           try {
             const link = await publishPairingLink(
@@ -2406,11 +2441,21 @@ async function reportAllBridges(
             console.log(
               `  ${pairingLinkUrl(coordinator.url, link.code)}`,
             );
+            linkPrinted = true;
           } catch (error) {
             console.warn(
               `  ${yellow("!")} Could not create a pairing link: ${error.message}`,
             );
           }
+        }
+        // With no bridge to host /connect, fall back to OpenCode's own
+        // single-use link so OpenCode is never the one harness without one.
+        if (!linkPrinted && pairedOpenCode) {
+          console.log("");
+          console.log(`  ${dim("Pairing link")}`);
+          console.log(
+            `  ${pairedOpenCode.url}/auth/connect/${pairedOpenCode.code}`,
+          );
         }
         console.log("");
         console.log(`  ${dim("Press Ctrl+C to stop.")}`);

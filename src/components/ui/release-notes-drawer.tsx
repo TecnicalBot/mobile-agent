@@ -24,10 +24,10 @@ import { progressPercent } from "@/modules/updates/progress";
  * the compact banner around for this session; `Skip this version` is
  * persisted, so nothing ever comes back for that release.
  *
- * While the APK transfers, the primary action turns into
- * `Downloading 42%` (`downloadProgress`, 0..1) — no bar, no spinner. The
- * fraction stays `null` until the server reports a total size, so an unknown
- * length simply reads 0%.
+ * While the APK transfers, the primary action shows only the percentage,
+ * `42%` (`downloadProgress`, 0..1) — no "Downloading" label, no bar, no
+ * spinner. The fraction stays `null` until the server reports a total size, so
+ * an unknown length simply reads 0%.
  */
 export function ReleaseNotesDrawer({
   downloadProgress = null,
@@ -95,7 +95,7 @@ export function ReleaseNotesDrawer({
               onPress={onInstall}
             >
               {installing
-                ? `Downloading ${progressPercent(downloadProgress ?? 0)}%`
+                ? `${progressPercent(downloadProgress ?? 0)}%`
                 : "Update now"}
             </Button>
           </View>

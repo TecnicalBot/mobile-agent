@@ -122,7 +122,7 @@ export function parseOpenCodePairingLink(
     const payload = parsePairingJson(input);
     if (!payload)
       throw new Error(
-        "Scan an OpenCode pairing QR code or paste its pairing link.",
+        "Scan the pairing QR from `npx mabridge` (with OpenCode installed) or `opencode pair`, or paste its pairing link.",
       );
     return {
       url: options?.allowAddressOverride
@@ -139,7 +139,7 @@ export function parseOpenCodePairingLink(
   );
   if (!match)
     throw new Error(
-      "Scan an OpenCode pairing QR code or paste its pairing link.",
+      "Scan the pairing QR from `npx mabridge` (with OpenCode installed) or `opencode pair`, or paste its pairing link.",
     );
   if (!["http:", "https:"].includes(link.protocol))
     throw new Error("Unsupported pairing URL.");

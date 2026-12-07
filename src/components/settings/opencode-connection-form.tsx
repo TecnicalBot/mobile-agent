@@ -234,7 +234,7 @@ export function OpenCodeConnectionForm({
         );
       } else if (phase === "pair") {
         setError(
-          `Could not redeem the pairing code at ${validatedUrl}. Check the desktop address, then scan a fresh OpenCode pairing QR.${
+          `Could not redeem the pairing code at ${validatedUrl}. Check the desktop address, then run \`npx mabridge\` again for a fresh QR.${
             detail ? ` (${detail})` : ""
           }`,
         );
@@ -333,16 +333,16 @@ export function OpenCodeConnectionForm({
             ) : (
               <View className="gap-sp-2">
                 <Text className="text-center font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark">
-                  On the computer, run:
+                  On the computer with OpenCode installed, run:
                 </Text>
                 <Text
                   selectable
                   className="text-center font-mono text-sm text-foreground dark:text-foreground-dark"
                 >
-                  opencode pair --remote
+                  npx mabridge
                 </Text>
                 <Text className="text-center font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark">
-                  Then scan the one-time QR it prints.
+                  Then scan the one-time pairing QR it prints.
                 </Text>
               </View>
             )}
@@ -455,7 +455,7 @@ export function OpenCodeConnectionForm({
                   autoCapitalize="none"
                   autoCorrect={false}
                   keyboardType="url"
-                  placeholder="https://your-server/auth/connect/…"
+                  placeholder="Paste the link printed by npx mabridge"
                   secureTextEntry
                   onChangeText={(link) => {
                     setPastedLink(link);
@@ -474,9 +474,9 @@ export function OpenCodeConnectionForm({
                   }}
                 />
                 <Text className="font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark">
-                  On the computer, run{" "}
-                  <Text className="font-mono">opencode pair --remote</Text>, then
-                  paste the link it prints. No password is required.
+                  On the computer with OpenCode installed, run{" "}
+                  <Text className="font-mono">npx mabridge</Text>, then paste the
+                  pairing link it prints. No password is required.
                 </Text>
                 {pairing ? (
                   <>
@@ -525,7 +525,7 @@ export function OpenCodeConnectionForm({
             busy ||
             (mode === "manual" && manualMode === "server"
               ? !connection.url.trim()
-              : !pairing && !redeemed)
+              : !pairing && !redeemed && !pastedLink.trim())
           }
           onPress={() => {
             void connect();

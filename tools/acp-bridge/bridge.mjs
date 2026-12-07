@@ -824,8 +824,8 @@ function pairingPayload(entries, opencode = null) {
  * a short, single-use code so the link stays clean (and the codes never appear
  * in a URL, browser history, proxy, or access log).
  */
-function pairingManifestUrl(baseUrl, code) {
-  return `${baseUrl.replace(/\/$/, "")}/pair/manifest/${code}`;
+function pairingLinkUrl(baseUrl, code) {
+  return `${baseUrl.replace(/\/$/, "")}/connect/${code}`;
 }
 
 const OPENCODE_LINK =
@@ -976,7 +976,7 @@ function redeemPairingCode(store, code) {
   return Date.now() <= expiresAt ? expiresAt : null;
 }
 
-function issuePairingManifest(store, payload) {
+function issuePairingLink(store, payload) {
   const now = Date.now();
   for (const [code, entry] of store) {
     if (entry.expiresAt <= now) store.delete(code);
@@ -987,7 +987,7 @@ function issuePairingManifest(store, payload) {
   return { code, expiresAt };
 }
 
-function redeemPairingManifest(store, code) {
+function redeemPairingLink(store, code) {
   if (typeof code !== "string" || !code) return null;
   const entry = store.get(code);
   if (!entry) return null;
@@ -1407,7 +1407,7 @@ export function runBridge(profile, argv = process.argv.slice(2)) {
   const startedAt = Date.now();
   const clients = new Set();
   const pairingCodes = new Map();
-  const pairingManifests = new Map();
+  const pairingLinks = new Map();
   const pairAttempts = new Map();
   let shuttingDown = false;
   let tunnel = null;
@@ -1669,10 +1669,15 @@ export function runBridge(profile, argv = process.argv.slice(2)) {
       return;
     }
 
-    if (
-      request.method === "GET" &&
-      url.pathname.startsWith("/pair/manifest/")
-    ) {
+    // Serve the short pairing link at /connect/<code>. Keep the older
+    // /pair/manifest/<code> path working so an app build from before the
+    // rename can still redeem a link printed by this bridge.
+    const pairingLinkPrefix = url.pathname.startsWith("/connect/")
+      ? "/connect/"
+      : url.pathname.startsWith("/pair/manifest/")
+        ? "/pair/manifest/"
+        : "";
+    if (request.method === "GET" && pairingLinkPrefix) {
       if (!allowPairAttempt(request)) {
         response.writeHead(429, {
           ...commonHeaders(),
@@ -1685,10 +1690,10 @@ export function runBridge(profile, argv = process.argv.slice(2)) {
         return;
       }
       const code = decodeURIComponent(
-        url.pathname.slice("/pair/manifest/".length),
+        url.pathname.slice(pairingLinkPrefix.length),
       );
-      const manifest = redeemPairingManifest(pairingManifests, code);
-      if (!manifest) {
+      const link = redeemPairingLink(pairingLinks, code);
+      if (!link) {
         response.writeHead(401, {
           ...commonHeaders(),
           "Content-Type": "application/json",
@@ -1702,7 +1707,7 @@ export function runBridge(profile, argv = process.argv.slice(2)) {
         ...commonHeaders(),
         "Content-Type": "application/json",
       });
-      response.end(JSON.stringify(manifest.payload));
+      response.end(JSON.stringify(link.payload));
       return;
     }
 
@@ -1749,7 +1754,7 @@ export function runBridge(profile, argv = process.argv.slice(2)) {
         );
         return;
       }
-      const issued = issuePairingManifest(pairingManifests, body);
+      const issued = issuePairingLink(pairingLinks, body);
       response.writeHead(200, {
         ...commonHeaders(),
         "Content-Type": "application/json",
@@ -1974,11 +1979,11 @@ export function runBridge(profile, argv = process.argv.slice(2)) {
       lines.push("  Scan to pair in the app. The code expires in 5 minutes.", "");
       console.log(lines.join("\n"));
       const payload = pairingPayload([{ id: profile.id, url, ...issued }]);
-      const manifest = issuePairingManifest(pairingManifests, payload);
+      const link = issuePairingLink(pairingLinks, payload);
       printPairingQr(payload);
       console.log("");
       console.log(`  ${dim("Pairing link")}`);
-      console.log(`  ${pairingManifestUrl(url, manifest.code)}`);
+      console.log(`  ${pairingLinkUrl(url, link.code)}`);
       console.log("");
       console.log(`  ${dim("Press Ctrl+C to stop.")}`);
       return;
@@ -2222,7 +2227,7 @@ async function requestBridgePairingCode(port, token, host) {
   return body;
 }
 
-async function publishPairingManifest(port, token, host, payload) {
+async function publishPairingLink(port, token, host, payload) {
   const response = await fetch(`${localBridgeUrl(host, port)}/pair/publish`, {
     method: "POST",
     headers: {
@@ -2390,7 +2395,7 @@ async function reportAllBridges(
         );
         if (coordinator?.url) {
           try {
-            const manifest = await publishPairingManifest(
+            const link = await publishPairingLink(
               coordinator.port,
               token,
               options.host,
@@ -2399,19 +2404,13 @@ async function reportAllBridges(
             console.log("");
             console.log(`  ${dim("Pairing link")}`);
             console.log(
-              `  ${pairingManifestUrl(coordinator.url, manifest.code)}`,
+              `  ${pairingLinkUrl(coordinator.url, link.code)}`,
             );
           } catch (error) {
             console.warn(
               `  ${yellow("!")} Could not create a pairing link: ${error.message}`,
             );
           }
-        } else if (pairedOpenCode) {
-          console.log("");
-          console.log(`  ${dim("Pairing link")}`);
-          console.log(
-            `  ${pairedOpenCode.url}/auth/connect/${pairedOpenCode.code}`,
-          );
         }
         console.log("");
         console.log(`  ${dim("Press Ctrl+C to stop.")}`);

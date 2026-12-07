@@ -111,7 +111,7 @@ describe("ACP harness bridge manifest", () => {
     );
 
     expect(packageJson.name).toBe("mabridge");
-    expect(packageJson.bin).toEqual({ mabridge: "./bridge.mjs" });
+    expect(packageJson.bin).toEqual({ mabridge: "bridge.mjs" });
     expect(packageJson.version).toBe(BRIDGE_VERSION);
     expect(packageJson.engines.node).toBe(">=20");
     expect(packageJson.files).toContain("bridge.mjs");

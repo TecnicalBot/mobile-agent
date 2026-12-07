@@ -153,7 +153,7 @@ describe("ACP pairing QR payloads", () => {
 });
 
 describe("ACP pairing links", () => {
-  it("fetches a short manifest link once and returns the payload", async () => {
+  it("fetches a short pairing link once and returns the payload", async () => {
     const transport = vi.fn(
       async () =>
         new Response(payload(), {
@@ -162,14 +162,30 @@ describe("ACP pairing links", () => {
         }),
     );
     const parsed = await resolveAcpPairingLink(
-      "http://192.168.1.20:7801/pair/manifest/abc123",
+      "http://192.168.1.20:7801/connect/abc123",
       { transport: transport as never },
     );
     expect(parsed.bridges).toHaveLength(2);
     expect(transport).toHaveBeenCalledWith(
-      "http://192.168.1.20:7801/pair/manifest/abc123",
+      "http://192.168.1.20:7801/connect/abc123",
       expect.objectContaining({ redirect: "error" }),
     );
+  });
+
+  it("still accepts the older /pair/manifest link", async () => {
+    const transport = vi.fn(
+      async () =>
+        new Response(payload(), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    await expect(
+      resolveAcpPairingLink(
+        "http://192.168.1.20:7801/pair/manifest/abc123",
+        { transport: transport as never },
+      ),
+    ).resolves.toMatchObject({ type: ACP_PAIRING_TYPE });
   });
 
   it("still accepts the previous fragment payload", async () => {
@@ -179,14 +195,14 @@ describe("ACP pairing links", () => {
     });
   });
 
-  it("surfaces an expired or invalid manifest link", async () => {
+  it("surfaces an expired or invalid pairing link", async () => {
     const transport = vi.fn(
       async () =>
         new Response(JSON.stringify({ error: "expired" }), { status: 401 }),
     );
     await expect(
       resolveAcpPairingLink(
-        "http://192.168.1.20:7801/pair/manifest/abc123",
+        "http://192.168.1.20:7801/connect/abc123",
         { transport: transport as never },
       ),
     ).rejects.toThrow(/invalid or expired/i);

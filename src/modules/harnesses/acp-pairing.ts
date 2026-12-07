@@ -164,7 +164,7 @@ export function parseAcpPairingPayload(
 
 /**
  * Resolve either a raw QR payload or the short pairing link printed by the
- * bridge. Manifest links are fetched once; the bridge serves them without the
+ * bridge. Pairing links are fetched once; the bridge serves them without the
  * long-lived token and invalidates them on first use.
  */
 export async function resolveAcpPairingLink(
@@ -192,7 +192,9 @@ export async function resolveAcpPairingLink(
     return parseAcpPairingPayload(decoded, options);
   }
 
-  if (!/\/pair\/manifest\/[A-Za-z0-9_-]+\/?$/.test(url.pathname)) {
+  // Current bridges print /connect/<code>; keep accepting the older
+  // /pair/manifest/<code> path so a link from an older bridge still works.
+  if (!/^\/(?:connect|pair\/manifest)\/[A-Za-z0-9_-]+\/?$/.test(url.pathname)) {
     throw new Error("Paste the pairing link printed by `npx mabridge`.");
   }
 

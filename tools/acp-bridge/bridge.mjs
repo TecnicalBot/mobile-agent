@@ -47,7 +47,7 @@ import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-export const BRIDGE_VERSION = "1.6.0";
+export const BRIDGE_VERSION = "1.6.1";
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
 const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
 const PAIRING_TTL_MS = 5 * 60 * 1000;

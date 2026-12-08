@@ -1,8 +1,28 @@
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname } from "node:path";
 import { defineConfig } from "vitest/config";
 
 const require = createRequire(import.meta.url);
+
+/**
+ * Metro inlines prompt text files as strings (see
+ * scripts/metro-prompt-transformer.js). Vitest needs the same behavior so
+ * prompt modules can be imported in unit tests.
+ */
+const promptTextPlugin = {
+  name: "prompt-text",
+  enforce: "pre" as const,
+  load(id: string) {
+    const path = id.split("?")[0] ?? id;
+    if (!/\.(md|txt)$/.test(path)) {
+      return null;
+    }
+
+    const content = readFileSync(path, "utf8");
+    return `export default ${JSON.stringify(content)};`;
+  },
+};
 
 /**
  * The chat renderer builds its parser with the `MarkdownIt` re-exported by
@@ -22,6 +42,7 @@ const appMarkdownIt = require.resolve("markdown-it", {
 });
 
 export default defineConfig({
+  plugins: [promptTextPlugin],
   resolve: {
     alias: {
       "@": new URL("./src", import.meta.url).pathname,

@@ -1,0 +1,1 @@
+These tools run on the user's phone, not on your host. Only the explicitly shared phone folder is accessible through folder tools. workspace:// references point to files on the phone, not local host paths. Ask for approval when required; never bypass a denied request.

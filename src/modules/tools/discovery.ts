@@ -2,6 +2,7 @@ import { tool, type ToolSet } from "ai";
 import { z } from "zod";
 
 import type { ToolExecutionRecord, ToolFamily } from "@/core/types/app-state";
+import toolDiscoveryPrompt from "@/modules/prompts/text/tool-discovery.md";
 
 import { createRecord, summarizeValue } from "./built-in/shared";
 import {
@@ -218,8 +219,5 @@ export function createToolDiscoveryTools(params: {
 }
 
 export function buildToolDiscoverySystemPrompt(): string {
-  return [
-    "Some tools are hidden to keep this conversation light. If a task needs video/audio or document tools that are not in your tool list, call findTools with what you need, then enableTools with the returned names.",
-    "Do not claim a hidden tool is unavailable until findTools returns nothing.",
-  ].join("\n");
+  return toolDiscoveryPrompt.trim();
 }

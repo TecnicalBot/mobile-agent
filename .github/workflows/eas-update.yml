@@ -44,7 +44,7 @@ jobs:
 
           # Release-notes-only pushes still need the existing release body
           # updated even though there is no new JS bundle to publish.
-          if [ -n "$CHANGED" ] && echo "$CHANGED" | grep -qE '^\.release-notes\.md$' && [ -z "$(echo "$CHANGED" | grep -vE '(^catalog/|^tools/|^\.github/|\.md$)' || true)" ]; then
+          if [ -n "$CHANGED" ] && echo "$CHANGED" | grep -qE '^\.release-notes\.md$' && [ -z "$(echo "$CHANGED" | grep -vE '(^catalog/|^tools/|^\.github/|^docs/|^[^/]*\.md$)' || true)" ]; then
             echo "notes_changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "notes_changed=false" >> "$GITHUB_OUTPUT"
@@ -57,12 +57,12 @@ jobs:
             exit 0
           fi
 
-          # Nothing bundled to ship: Markdown is never part of the JS bundle,
-          # catalog/*.json is re-fetched from GitHub raw at runtime (30-min TTL,
-          # bundled copy is only the offline fallback), and tools/ and .github/
-          # are host-side files the app never imports. Those pushes reach users
-          # without an OTA. Mixed pushes (docs + src) still publish.
-          if [ -n "$CHANGED" ] && [ -z "$(echo "$CHANGED" | grep -vE '(^catalog/|^tools/|^\.github/|\.md$)' || true)" ]; then
+          # Nothing bundled to ship: root/docs Markdown, catalog/*.json
+          # (re-fetched from GitHub raw at runtime), and tools/ + .github/ are
+          # host-side files the app never imports. Markdown under src/ IS
+          # bundled (prompt text files import as strings), so it must still
+          # publish an OTA. Mixed pushes (docs + src) still publish.
+          if [ -n "$CHANGED" ] && [ -z "$(echo "$CHANGED" | grep -vE '(^catalog/|^tools/|^\.github/|^docs/|^[^/]*\.md$)' || true)" ]; then
             echo "safe=false" >> "$GITHUB_OUTPUT"
             echo "Only docs/catalog/tools files changed. Skipping OTA — nothing bundled changed."
             exit 0

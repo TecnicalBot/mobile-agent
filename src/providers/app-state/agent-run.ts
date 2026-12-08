@@ -46,6 +46,16 @@ import {
   createMemoryTools,
 } from "@/modules/memory/memory-tools";
 import { resolveOnDeviceRuntimePolicy } from "@/modules/on-device/runtime-policy";
+import { cleanPrompt, renderPrompt } from "@/modules/prompts";
+import announceWhenDonePrompt from "@/modules/prompts/text/announce-when-done.md";
+import noToolsPrompt from "@/modules/prompts/text/no-tools.md";
+import pluginManagementPrompt from "@/modules/prompts/text/plugin-management.md";
+import skillManagementPrompt from "@/modules/prompts/text/skill-management.md";
+import steeredInputPrompt from "@/modules/prompts/text/steered-input.md";
+import subagentPrompt from "@/modules/prompts/text/subagent.md";
+import taskDelegationPrompt from "@/modules/prompts/text/task-delegation.md";
+import toolLoopMinimalPrompt from "@/modules/prompts/text/tool-loop-minimal.md";
+import toolLoopPrompt from "@/modules/prompts/text/tool-loop.md";
 import {
   convertStoredMessagesToModelMessages,
   isAudioMimeType,
@@ -197,11 +207,7 @@ const FOLDER_BOUND_TOOL_NAMES = new Set([
  * incident report).
  */
 function formatSteeredUserContent(content: string) {
-  return [
-    "[Steered input] The user sent this while you were already working. It is guidance for the task in progress, not a new task. Apply it to your next step and continue; only stop if it explicitly asks you to.",
-    "",
-    content,
-  ].join("\n");
+  return [steeredInputPrompt.trim(), "", content].join("\n");
 }
 
 const WORKSPACE_AUTO_APPROVED_BUILT_IN_TOOL_NAMES = new Set([
@@ -2138,11 +2144,11 @@ export async function executeClaimedAgentRun(
     });
     const skillManagementRuntimeSystem =
       skillRuntime && runtimeSupportsTools && !isPlanMode
-        ? "You can create, update, delete, and list skills with the manageSkill tool. Skills follow the SKILL.md format: a name, a short description, and markdown instructions. Create a skill when the user explicitly asks to save one, or when a repeated task would benefit from reusable instructions. A skill may include supporting files (scripts, references, templates) which are listed when you load it with the skill tool; use the skillReadFile tool to read the full contents of one of those files when needed."
+        ? skillManagementPrompt.trim()
         : undefined;
     const pluginManagementRuntimeSystem =
       pluginManagementRuntime && runtimeSupportsTools && !isPlanMode
-        ? "You can create, update, delete, and list plugins with the managePlugin tool. Plugins are reusable capabilities that add tools and optional system-prompt instructions to any conversation. Use createPlugin when the user asks for a new reusable capability (e.g. checking weather, querying an API, syncing services). You provide a kebab-case name, a short description, and one or more tool definitions — each with a name, a JSON Schema inputSchema, and a self-contained JavaScript executeBody. Inside the executeBody, `args` is the tool input; `api.fetch(url, init)`, `api.storage.get/set/delete(key)`, `api.secrets.get/set/delete(key)`, and `api.log(...)` are available. Do NOT use imports or require() inside executeBody — the plugin sandbox has no module system. Set mutating: true for any tool that writes, sends, or deletes data so the user is asked to approve it before running. You can also add optional system lines that are injected as extra prompt instructions whenever the plugin is active.\n\nSecrets policy: if a plugin tool needs an API key or token, reference it only by key name inside the executeBody (e.g. `await api.secrets.get(\"WUNDERLIST_API_KEY\")`). NEVER ask the user to type a secret value into the chat and NEVER repeat a stored value back — doing so exposes it in the conversation. Instead, tell the user to enter it in Settings → Plugins → the plugin → Secrets. After createPlugin/updatePlugin, list the returned secretsMissing keys so the user knows exactly what to configure. To collect a missing secret in-chat, call the requestSecret tool with the plugin id (from listPlugins) and the exact key name; the user types the value into a masked, encrypted on-device prompt that you never see — you only learn whether it was stored or deferred. If the user defers, continue without it and let them know the key is still missing; do not keep asking. You cannot read secret values; you can only see which key names are configured."
+        ? pluginManagementPrompt.trim()
         : undefined;
     const memoryRuntimeSystem = snapshotRef.current.settings.memoryEnabled
       ? buildMemorySystemPrompt(snapshotRef.current.memory, {
@@ -2150,45 +2156,34 @@ export async function executeClaimedAgentRun(
         })
       : undefined;
     const subagentRuntimeSystem = isSubagentRun
-      ? [
-          `You are the "${agent.name}" subagent, spawned by the primary agent to complete a delegated task.`,
-          agent.description ? `Your specialty: ${agent.description}.` : undefined,
-          "Work only on the delegated task. When you finish, report your findings or results as the final response; the primary agent will use them.",
-          "You cannot spawn further subagents, schedule jobs, or modify persistent memory.",
-        ]
-          .filter(Boolean)
-          .join("\n")
+      ? cleanPrompt(
+          renderPrompt(subagentPrompt, {
+            agentName: agent.name,
+            specialty: agent.description
+              ? `Your specialty: ${agent.description}.`
+              : "",
+          }),
+        )
       : undefined;
     const taskRuntimeSystem = taskRuntime && runtimeSupportsTools && !isPlanMode
-      ? `You can delegate work with the task tool.\n\n${describeSubagentCatalog(snapshotRef.current.agents, snapshotRef.current.resolvedConfig.activeModels)}\n\nDelegate when a subagent's specialty fits part of the work or for isolated multi-step research. Write self-contained prompts; the subagent cannot see this conversation. Wait for its result before continuing dependent work.`
+      ? renderPrompt(taskDelegationPrompt, {
+          subagentCatalog: describeSubagentCatalog(
+            snapshotRef.current.agents,
+            snapshotRef.current.resolvedConfig.activeModels,
+          ),
+        }).trim()
       : undefined;
     const announcementRuntimeSystem = announcementRuntime
-      ? [
-          "If the user explicitly asks to be told, notified, announced, or pinged when the task is done (for example, \"let me know when you're done\" or \"announce when finished\"), call the announceWhenDone tool as soon as you understand the request.",
-          "Pass a short message only when the user asks you to say a specific phrase; otherwise omit it.",
-          "Never call announceWhenDone unless the user explicitly asked for a notification. It ignores the app's automatic announcement settings, so do not use it for routine progress updates.",
-        ].join("\n")
+      ? announceWhenDonePrompt.trim()
       : undefined;
     const toolLoopRuntimeSystem = runtimeTools
       ? promptProfile === "minimal"
-        ? "Work through the task with the available tools, then give a short final answer describing what you completed. Do not claim actions you did not take."
-        : [
-            "Complete the user's requested task before ending your response.",
-            "Before the first tool call, briefly tell the user what you are about to do.",
-            "An inspection or listing tool is only an intermediate step when the user requested a change.",
-            "After every tool result, evaluate what remains and continue calling the available tools until the task is complete or a concrete blocker prevents progress.",
-            "Between tool calls, give a short, useful progress update when the result changes your next action; do not expose private chain-of-thought or hidden reasoning.",
-            "Do not stop silently after a successful tool call.",
-            "When the task is complete, provide a concise final response describing what you actually completed.",
-          ].join("\n")
+        ? toolLoopMinimalPrompt.trim()
+        : toolLoopPrompt.trim()
       : undefined;
     const noToolsRuntimeSystem = runtimeTools
       ? undefined
-      : [
-          "No tools are available in this conversation. You cannot run commands, browse or edit files, call plugins, or change anything outside this chat.",
-          "Never claim or imply that you performed such an action, and do not write fake tool calls, fake tool output, or fabricated file contents.",
-          "If the request needs an action, say plainly that the current model cannot use tools and suggest switching to a tool-capable model in Settings.",
-        ].join("\n");
+      : noToolsPrompt.trim();
     const agentDocsRuntimeSystem =
       promptProfile !== "minimal" && agent.docs.length > 0
         ? [

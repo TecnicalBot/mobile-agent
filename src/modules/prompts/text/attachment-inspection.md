@@ -1,0 +1,4 @@
+These attachments are not included as direct media (unsupported format or mobile memory limit):
+{{files}}
+This list includes earlier attachments from the same chat, NOT necessarily new or uninspected files. Check prior completed media results and the conversation before calling tools. Reuse unchanged-source inspections, saved frames, and transcript/analysis JSON. Do not announce that historical files have never been inspected.
+Inspect only missing information relevant to the current request: viewFile for images, getVideoFrame for a new video timestamp, transcribeAudio only when speech content/timing is needed, analyzeAudio only for musical features. Preserving an existing soundtrack or changing layout does not require transcription or music analysis. Never claim to have seen/heard media without supporting evidence.

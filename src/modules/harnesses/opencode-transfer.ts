@@ -4,6 +4,8 @@ import type {
   SessionMessageInfo,
 } from "@opencode/client";
 import type { StoredMessage } from "@/core/types/app-state";
+import { renderPrompt } from "@/modules/prompts";
+import harnessTransferPrompt from "@/modules/prompts/text/harness-transfer.md";
 
 import {
   OPENCODE_PROVIDER_ID,
@@ -168,12 +170,10 @@ export function buildDetachedTranscriptText(
     transcript = `[Earlier detached messages omitted.]\n\n${transcript.slice(-maxLength)}`;
   }
 
-  return [
-    "While the OpenCode harness was detached, the user continued this chat with another provider.",
-    "Treat the exchange below as prior context. Do not repeat it or answer it directly; continue the conversation from it.",
-    "",
+  return renderPrompt(harnessTransferPrompt, {
+    harness: "OpenCode",
     transcript,
-  ].join("\n");
+  }).trim();
 }
 
 export function createOpenCodeConversationAdapter(

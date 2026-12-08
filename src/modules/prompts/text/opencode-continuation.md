@@ -1,0 +1,1 @@
+Continue from where you left off. The previous step ended without a response. Call the next tool if one is needed, then give the user a complete final answer. Do not repeat tools whose results are already in the conversation.

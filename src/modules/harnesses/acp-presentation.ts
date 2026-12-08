@@ -7,6 +7,8 @@ import type {
   ToolExecutionRecord,
 } from "@/core/types/app-state";
 import type { ToolPreviewContentPart } from "@/modules/tools/tool-preview";
+import { renderPrompt } from "@/modules/prompts";
+import harnessTransferPrompt from "@/modules/prompts/text/harness-transfer.md";
 import { presentHarnessToolExecution } from "@/modules/harnesses/tool-execution";
 import type {
   AcpAvailableCommand,
@@ -912,12 +914,10 @@ export function buildAcpContext(
     transcript = `[Earlier detached messages omitted.]\n\n${transcript.slice(-maxLength)}`;
   }
   return {
-    text: [
-      `While the ${profile.label} harness was detached, the user continued this chat with another provider.`,
-      "Treat the exchange below as prior context. Do not repeat it or answer it directly; continue the conversation from it.",
-      "",
+    text: renderPrompt(harnessTransferPrompt, {
+      harness: profile.label,
       transcript,
-    ].join("\n"),
+    }).trim(),
     ids: pending.map((message) => message.id),
   };
 }

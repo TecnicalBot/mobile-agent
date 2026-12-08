@@ -3,6 +3,8 @@ import type {
   SessionStructuredError,
 } from "@opencode/client";
 
+import opencodeContinuationPrompt from "@/modules/prompts/text/opencode-continuation.md";
+
 type Assistant = Extract<SessionMessageInfo, { type: "assistant" }>;
 
 /**
@@ -169,5 +171,4 @@ export function openCodePromptReply(
 }
 
 /** Synthetic input is not shown as a user bubble, but resumes the session. */
-export const OPENCODE_CONTINUATION_PROMPT =
-  "Continue from where you left off. The previous step ended without a response. Call the next tool if one is needed, then give the user a complete final answer. Do not repeat tools whose results are already in the conversation.";
+export const OPENCODE_CONTINUATION_PROMPT = opencodeContinuationPrompt.trim();

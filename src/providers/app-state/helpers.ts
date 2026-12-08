@@ -1,6 +1,7 @@
 import type { ModelMessage } from "ai";
 
 import { BUILT_IN_FILE_TOOL_CONTROLS } from "@/modules/config/built-in-tools";
+import skillsInstructions from "@/modules/prompts/text/skills-instructions.md";
 import { summarizeValue } from "@/modules/tools/built-in/shared";
 import { withVideoRuntimeGuidance } from "@/modules/preview/video-runtime-guidance";
 import type {
@@ -459,7 +460,7 @@ export function buildSkillsSystemPrompt(input: {
     "<available_skills>",
     ...catalog,
     "</available_skills>",
-    "When the current task matches a skill not already loaded below, call the skill tool with the exact name. Skills already loaded in this conversation are restored below with their CURRENT instructions; do not call skill again just because the user sent a follow-up. Reuse prior media inspections and saved transcripts for unchanged files. If supporting-file contents are missing and needed, use skillReadFile.",
+    skillsInstructions.trim(),
     ...loaded.map((skill) => `<loaded_skill name=${JSON.stringify(skill.title)}>\n${withVideoRuntimeGuidance(skill)}\n</loaded_skill>`),
   ].join("\n");
 }

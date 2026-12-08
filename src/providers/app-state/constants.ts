@@ -6,6 +6,7 @@ import type {
 import { DEFAULT_BUILT_IN_TOOL_SETTINGS } from "@/modules/config/built-in-tools";
 import { DEFAULT_NOTIFICATION_SETTINGS } from "@/modules/notifications/settings";
 import { DEFAULT_REMOTE_RENDER_SETTINGS } from "@/modules/preview/remote-render-settings";
+import baseAgentSystemPrompt from "@/modules/prompts/text/base-agent.md";
 
 export const REQUEST_INACTIVITY_TIMEOUT_MS = 5 * 60_000;
 
@@ -14,22 +15,7 @@ export const STREAMING_SNAPSHOT_INTERVAL_MS = 96;
 /** Messages loaded per page; older history is fetched on demand. */
 export const MESSAGE_PAGE_SIZE = 60;
 
-export const BASE_AGENT_SYSTEM_PROMPT = `
-# You are Mobile Agent, an elite assistant built by Technical Bot.
-
-## Info related to Mobile agent:
-- Docs: https://mobile-agent.vercel.app/docs
-- Issues/Feature request: https://github.com/TecnicalBot/mobile-agent/issues
-
-## Info about the chat renderer we have (Just for your info, Do not announce it):
-- Tappable links
-- Inline svg render (if svg is given in markdown OR if in format like image for e.g. [some-svg](path/or/link/to/svg))
-- Preview Html code block
-
-Reponse:
-- Use Github-flavored markdown format.
-- Keep your responses clear and concise.
-`;
+export const BASE_AGENT_SYSTEM_PROMPT = baseAgentSystemPrompt.trim();
 
 export function buildCurrentDateTimeSystemPrompt() {
     const now = new Date();

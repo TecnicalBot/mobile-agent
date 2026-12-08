@@ -63,6 +63,7 @@ type UsageStatsRow = {
 function useConversationUsageHistory(
   conversationId: string | null,
   revision: string,
+  enabled: boolean,
 ) {
   const sqlite = useSQLiteContext();
   const [history, setHistory] = useState<{
@@ -71,6 +72,10 @@ function useConversationUsageHistory(
   } | null>(null);
 
   useEffect(() => {
+    if (!enabled) {
+      return;
+    }
+
     if (!conversationId) {
       setHistory(null);
       return;
@@ -125,12 +130,12 @@ function useConversationUsageHistory(
     return () => {
       cancelled = true;
     };
-  }, [conversationId, revision, sqlite]);
+  }, [conversationId, enabled, revision, sqlite]);
 
   return history;
 }
 
-export function useChatInfo() {
+export function useChatInfo({ enabled = true }: { enabled?: boolean } = {}) {
   const { currentModel } = useConfig();
   const { currentConversation, messages } = useChat();
   const { data: modelsDevCatalog } = useModelsDevCatalog();
@@ -149,6 +154,7 @@ export function useChatInfo() {
   const usageHistory = useConversationUsageHistory(
     conversationId,
     completedSignature,
+    enabled,
   );
 
   const statsMessages =
@@ -158,7 +164,7 @@ export function useChatInfo() {
       ? usageHistory.messages
       : messages;
 
-  return useMemo(() => {
+  const modelInfo = useMemo(() => {
     const findCatalogModel = (
       usage: Pick<ModelUsageSnapshot, "modelId" | "providerId">,
     ) =>
@@ -172,6 +178,54 @@ export function useChatInfo() {
             providerId: currentModel.providerId,
           })
         : null;
+    const ollamaContextWindow =
+      currentModel !== null ? getOllamaContextWindow(currentModel) : null;
+
+    return {
+      currentCatalogModel,
+      currentModelInfo: currentModel
+        ? {
+            contextWindow:
+              ollamaContextWindow ??
+              currentModel.contextWindow ??
+              currentCatalogModel?.contextWindow ??
+              null,
+            modelId: currentModel.modelId,
+            modelLabel: currentModel.label,
+            providerId: currentModel.providerId,
+            providerLabel: currentModel.providerLabel,
+          }
+        : null,
+      fallbackContextWindow:
+        ollamaContextWindow ?? currentModel?.contextWindow ?? null,
+      findCatalogModel,
+    };
+  }, [currentModel, modelsDevCatalog]);
+
+  // The drawer is the only consumer of the aggregate stats. While it is
+  // closed, return a stable empty result so the chat screen does not rebuild
+  // the stats on every persisted message.
+  const disabledInfo = useMemo(
+    () => ({
+      compactionHistory: [] as ContextCompactionRecord[],
+      conversationTotals: null,
+      currentModel: modelInfo.currentModelInfo,
+      latestTurn: null,
+    }),
+    [modelInfo.currentModelInfo],
+  );
+
+  return useMemo(() => {
+    if (!enabled) {
+      return disabledInfo;
+    }
+
+    const {
+      currentModelInfo,
+      fallbackContextWindow,
+      findCatalogModel,
+    } = modelInfo;
+
     const assistantUsages = statsMessages
       .filter(
         (message) =>
@@ -183,10 +237,6 @@ export function useChatInfo() {
       .filter((usage): usage is ModelUsageSnapshot => usage !== null && usage !== undefined);
     const latestUsage = assistantUsages.at(-1) ?? null;
     const latestCatalogModel = latestUsage !== null ? findCatalogModel(latestUsage) : null;
-    const ollamaContextWindow =
-      currentModel !== null ? getOllamaContextWindow(currentModel) : null;
-    const fallbackContextWindow =
-      ollamaContextWindow ?? currentModel?.contextWindow ?? null;
 
     const conversationTotals =
       assistantUsages.length > 0
@@ -240,23 +290,11 @@ export function useChatInfo() {
     return {
       compactionHistory: getCompactionHistory(statsMessages),
       conversationTotals,
-      currentModel: currentModel
-        ? {
-            contextWindow:
-              ollamaContextWindow ??
-              currentModel.contextWindow ??
-              currentCatalogModel?.contextWindow ??
-              null,
-            modelId: currentModel.modelId,
-            modelLabel: currentModel.label,
-            providerId: currentModel.providerId,
-            providerLabel: currentModel.providerLabel,
-          }
-        : null,
+      currentModel: currentModelInfo,
       latestTurn:
         latestUsage !== null
           ? enrichUsage(latestUsage, latestCatalogModel, fallbackContextWindow)
           : null,
     };
-  }, [currentModel, modelsDevCatalog, statsMessages]);
+  }, [disabledInfo, enabled, modelInfo, statsMessages]);
 }

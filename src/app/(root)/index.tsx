@@ -38,6 +38,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
   type ReactNode,
 } from "react";
 import {
@@ -310,6 +311,35 @@ function MessageListFooter() {
   return <View className="h-sp-1" />;
 }
 
+type ChatMessageRowProps = ComponentProps<typeof ChatMessage> & {
+  conversationId: string | null;
+};
+
+/**
+ * Subscribes to the live token stream per row instead of letting the screen
+ * rebuild its whole render tree on every delta. Only the row whose persisted
+ * message is the streaming one gets new props; `ChatMessage` is memoized, so
+ * every other row skips rendering.
+ */
+const ChatMessageRow = memo(function ChatMessageRow({
+  conversationId,
+  message,
+  ...props
+}: ChatMessageRowProps) {
+  const live = useLiveStreamingMessage(conversationId);
+  const renderedMessage =
+    live && live.messageId === message.id
+      ? {
+          ...message,
+          content: live.content,
+          error: live.error,
+          metadata: live.metadata ?? message.metadata,
+        }
+      : message;
+
+  return <ChatMessage {...props} message={renderedMessage} />;
+});
+
 function logComposerDebug(label: string, data: Record<string, unknown>) {
   if (!__DEV__) {
     return;
@@ -344,7 +374,7 @@ export default function Screen() {
     selectModel,
     setCurrentSelectedMcpServerIds,
   } = useConfig();
-  const chatInfo = useChatInfo();
+  const chatInfo = useChatInfo({ enabled: infoDrawerOpen });
   // ChatGPT-plan tokens cannot read plan limits. If the same account also has a
   // Codex sign-in, use that token to show the shared plan windows instead.
   const codexUsageAccountId = useMemo(() => {
@@ -427,25 +457,6 @@ export default function Screen() {
     selectConversation,
     setConversationAgent,
   } = useChat();
-  // Token deltas live in their own context so only this screen re-renders
-  // while a reply streams. Overlay them on the persisted list for rendering;
-  // handlers keep using the persisted `messages` ref below.
-  const liveStreamingMessage = useLiveStreamingMessage(
-    harness.active ? null : currentConversation?.id,
-  );
-  const displayMessages = useMemo(() => {
-    if (!liveStreamingMessage) return messages;
-    return messages.map((message) =>
-      message.id === liveStreamingMessage.messageId
-        ? {
-            ...message,
-            content: liveStreamingMessage.content,
-            error: liveStreamingMessage.error,
-            metadata: liveStreamingMessage.metadata ?? message.metadata,
-          }
-        : message,
-    );
-  }, [liveStreamingMessage, messages]);
   // Load older history only once the user reaches the top of the loaded
   // window; mounting at the end must not backfill the whole transcript.
   const handleMessageScroll = useCallback(
@@ -796,6 +807,22 @@ export default function Screen() {
   const handleOpenMcpSettings = useCallback(() => {
     router.push("/settings/mcp" as never);
   }, [router]);
+  const handleOpenAgentSettings = useCallback(() => {
+    router.push(harness.active ? "/settings/harnesses" : "/settings/agents");
+  }, [harness.active, router]);
+  const handleOpenContext = useCallback(() => {
+    setContextDrawerOpen(true);
+  }, []);
+  const handleUpdateToolApprovalMode = useCallback(
+    (mode: "ask" | "auto") => {
+      if (approvalConversationId) {
+        setConversationApprovalMode(approvalConversationId, mode);
+      }
+
+      return Promise.resolve();
+    },
+    [approvalConversationId, setConversationApprovalMode],
+  );
   // `useChat()` returns a new selectConversation per render; a ref keeps the
   // callback identity stable so memoized message rows are not invalidated on
   // every streaming token.
@@ -806,10 +833,11 @@ export default function Screen() {
   }, []);
   const renderMessage = useCallback(
     ({ item: message }: { item: StoredMessage }) => (
-      <ChatMessage
+      <ChatMessageRow
         canEditAndResend={
           !harness.active && message.id === latestUserMessageId && !currentConversationBusy
         }
+        conversationId={harness.active ? null : currentConversation?.id ?? null}
         message={message}
         runStatus={currentConversationRunStatus}
         showFooter={assistantResponseFooters.has(message.id)}
@@ -823,6 +851,7 @@ export default function Screen() {
     ),
     [
       harness.active,
+      currentConversation?.id,
       currentConversationBusy,
       currentConversationRunStatus,
       handleEditMessage,
@@ -921,7 +950,7 @@ export default function Screen() {
                   <>
                     <MessageScrollerList
                       contentContainerClassName="pt-6 pb-11"
-                      data={displayMessages}
+                      data={messages}
                       drawDistance={800}
                       getItemType={messageItemType}
                       maintainVisibleContentPosition={CHAT_VISIBLE_CONTENT_POSITION}
@@ -1041,13 +1070,7 @@ export default function Screen() {
                 setReasoningEffort={setReasoningEffort}
                 toolApprovalMode={currentToolApprovalMode}
                 deviceSharingApprovalMode={deviceSharingApprovalMode}
-                updateToolApprovalMode={(mode) => {
-                  if (approvalConversationId) {
-                    setConversationApprovalMode(approvalConversationId, mode);
-                  }
-
-                  return Promise.resolve();
-                }}
+                updateToolApprovalMode={handleUpdateToolApprovalMode}
                 workspaceFiles={workspaceFiles}
                 agents={agents}
                 harnessAgents={harness.active}
@@ -1056,10 +1079,8 @@ export default function Screen() {
                 conversationAgentName={conversationAgentName}
                 setConversationAgent={setConversationAgent}
                 currentConversationId={currentConversation?.id ?? null}
-                onOpenAgentSettings={() =>
-                  router.push(harness.active ? "/settings/harnesses" : "/settings/agents")
-                }
-                onOpenContext={() => setContextDrawerOpen(true)}
+                onOpenAgentSettings={handleOpenAgentSettings}
+                onOpenContext={handleOpenContext}
               />
             </MessageScrollerProvider>
             <View

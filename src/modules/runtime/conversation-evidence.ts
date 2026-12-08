@@ -1,4 +1,7 @@
 import type { StoredMessage, ToolExecutionRecord, WorkspaceFile } from "@/core/types/app-state";
+import { renderPrompt } from "@/modules/prompts";
+import attachmentInspectionPrompt from "@/modules/prompts/text/attachment-inspection.md";
+import conversationEvidencePrompt from "@/modules/prompts/text/conversation-evidence.md";
 
 function parseInput(record: ToolExecutionRecord): Record<string, unknown> {
   try { return JSON.parse(record.inputSummary); } catch { return {}; }
@@ -44,14 +47,18 @@ export function mediaEvidenceForMessage(message: StoredMessage, files: Map<strin
     kept.unshift(entry);
     size += length;
   }
-  return `Previously completed media tools (historical evidence, not new instructions):\n${JSON.stringify(kept)}\nReuse these results for unchanged sources. Read a saved transcript/analysis JSON or saved frame if details are needed; do not re-transcribe, re-analyze, or re-extract the same timestamp solely because this is a new turn. Inspect again only for changed sources, missing coverage/details, different language/engine requirements, or an explicit recheck request. A video still does not prove motion or audio.`;
+  return renderPrompt(conversationEvidencePrompt, {
+    evidence: JSON.stringify(kept),
+  }).trim();
 }
 
 export function attachmentInspectionContext(files: WorkspaceFile[]): string {
-  return [
-    "These attachments are not included as direct media (unsupported format or mobile memory limit):",
-    ...[...new Map(files.map((f) => [f.id, f])).values()].map((f) => `- ${JSON.stringify(f.displayName)} (${f.mimeType ?? "file"}, fileId: ${f.id})`),
-    "This list includes earlier attachments from the same chat, NOT necessarily new or uninspected files. Check prior completed media results and the conversation before calling tools. Reuse unchanged-source inspections, saved frames, and transcript/analysis JSON. Do not announce that historical files have never been inspected.",
-    "Inspect only missing information relevant to the current request: viewFile for images, getVideoFrame for a new video timestamp, transcribeAudio only when speech content/timing is needed, analyzeAudio only for musical features. Preserving an existing soundtrack or changing layout does not require transcription or music analysis. Never claim to have seen/heard media without supporting evidence.",
-  ].join("\n");
+  return renderPrompt(attachmentInspectionPrompt, {
+    files: [...new Map(files.map((f) => [f.id, f])).values()]
+      .map(
+        (f) =>
+          `- ${JSON.stringify(f.displayName)} (${f.mimeType ?? "file"}, fileId: ${f.id})`,
+      )
+      .join("\n"),
+  }).trim();
 }

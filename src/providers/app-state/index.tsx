@@ -2,6 +2,7 @@ import type { DocumentPickerAsset } from "expo-document-picker";
 import * as Crypto from "expo-crypto";
 import * as Notifications from "expo-notifications";
 import { useSQLiteContext } from "expo-sqlite";
+import titlePrompt from "@/modules/prompts/text/title.md";
 import { colorScheme } from "nativewind";
 import {
     createContext,
@@ -2415,30 +2416,6 @@ export function AppStateProvider({ children }: AppStateProviderProps) {
         provider: ProviderConfig;
         runId: string;
         }) => {
-        const GENERATE_TITLE_PROMPT = `
-You are a title generator.
-
-<task>
-Generate a brief title that would help the user find this conversation later.
-
-Follow all rules in <rules>
-Use the <examples> so you know what a good title looks like.
-Your output must be:
-- A single line
-- ≤50 characters
-- No explanations
-</task>
-
-<rules>
-- Never include tool names in the title
-- If the user message is short or conversational (e.g. "hello", "lol", "what's up", "hey"), return "New chat"
-</rules>
-
-<examples>
-"write a blog post on x and store in my notion" → Blog for X
-"checkout x repo on github" → Explore X Repo
-</examples>
-`;
         const fallback = buildConversationTitle(input.firstUserMessage);
         let title = fallback;
 
@@ -2455,7 +2432,7 @@ Your output must be:
                 provider: input.provider,
                 secretStore: secureSecretStore,
                 sessionId: `${input.runId}:title`,
-                system: GENERATE_TITLE_PROMPT,
+                system: titlePrompt.trim(),
             });
 
             title = normalizeGeneratedConversationTitle(result.text, fallback);
@@ -4796,18 +4773,26 @@ Your output must be:
         async (conversationId: string) => {
         const selectionRevision = ++conversationSelectionRevisionRef.current;
         const repositories = repositoriesRef.current;
-        const nextConversation =
-            await repositories.conversationRepository.getById(conversationId);
+        // The tapped row already came from the hydrated list. Reading it again
+        // serialized two DB round trips before the chat could paint, which made
+        // switching conversations feel like a freeze on a cold page cache.
+        const cachedConversation = snapshotRef.current.conversations.find(
+            (conversation) => conversation.id === conversationId,
+        );
+        const [nextConversation, messageWindow] = await Promise.all([
+            cachedConversation ??
+            repositories.conversationRepository.getById(conversationId),
+            loadMessageWindow(
+                repositories.messageRepository,
+                conversationId,
+                MESSAGE_PAGE_SIZE,
+            ),
+        ]);
 
         if (!nextConversation) {
             return;
         }
 
-        const messageWindow = await loadMessageWindow(
-            repositories.messageRepository,
-            conversationId,
-            MESSAGE_PAGE_SIZE,
-        );
         const messages = messageWindow.messages;
 
         // A newer selection (or a new chat) started while this one was reading.
@@ -4821,15 +4806,6 @@ Your output must be:
             loadedMessages: buildMessageDebugSummary(messages),
             nextConversationId: nextConversation.id,
         });
-
-        await repositories.configRepository.setSetting(
-            "active_conversation_id",
-            conversationId,
-        );
-
-        if (selectionRevision !== conversationSelectionRevisionRef.current) {
-            return;
-        }
 
         // Publication marker: a hydrate that captured the revision before this
         // selection began must not overwrite it, even if it read the previous
@@ -4848,6 +4824,12 @@ Your output must be:
                 activeConversationId: conversationId,
             },
         }));
+
+        // Persist after publishing: the in-memory snapshot is authoritative
+        // for this process, and the write no longer delays the first paint.
+        await repositories.configRepository
+            .setSetting("active_conversation_id", conversationId)
+            .catch(() => { });
     },
         [],
     );
@@ -6735,7 +6717,10 @@ export function useConfig() {
     const config = useConfigStateContext();
     const app = useAppStateContext();
 
-    return {
+    // Memoized: `useConfig()` is called by most screens, and a fresh object on
+    // every provider render would defeat memoized children downstream.
+    const value = useMemo(() => {
+        return {
         ...config.resolvedConfig,
         clearMcpServerCredentials: config.clearMcpServerCredentials,
         clearProviderApiKey: config.clearProviderApiKey,
@@ -6831,7 +6816,10 @@ export function useConfig() {
         remoteRender: config.settings.remoteRender,
         updateRemoteRenderSettings: config.updateRemoteRenderSettings,
         updateProvider: config.updateProvider,
-    };
+        };
+    }, [app.refresh, app.updateNotificationSettings, config]);
+
+    return value;
 }
 
 export function useChat() {
@@ -6929,6 +6917,15 @@ export function useChat() {
  */
 export function useChatMessages() {
     return useMessagesStateContext().messages;
+}
+
+/**
+ * Chat state without the message list. Prefer this over `useChat()` when the
+ * caller only needs the selected conversation or a chat action: subscribing to
+ * `useChat()` also subscribes to every message update.
+ */
+export function useChatSession() {
+    return useChatStateContext();
 }
 
 /**

@@ -45,6 +45,7 @@ import {
   buildAgentGeneratePrompt,
   parseAgentJsonDraft,
 } from "@/modules/agents/generate";
+import agentGenerateSystemPrompt from "@/modules/prompts/text/agent-generate-system.md";
 import { ALL_BUILT_IN_TOOL_KEYS } from "@/modules/config/built-in-tools";
 import { modelRuntime } from "@/modules/runtime/model-runtime";
 
@@ -230,8 +231,7 @@ export function AgentEditorDrawer({
         messages: [
           {
             role: "system",
-            content:
-              "You output only a single JSON object. No markdown fences, no commentary.",
+            content: agentGenerateSystemPrompt.trim(),
           },
           {
             role: "user",

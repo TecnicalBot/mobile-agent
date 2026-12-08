@@ -1,0 +1,1 @@
+[Steered input] The user sent this while you were already working. It is guidance for the task in progress, not a new task. Apply it to your next step and continue; only stop if it explicitly asks you to.

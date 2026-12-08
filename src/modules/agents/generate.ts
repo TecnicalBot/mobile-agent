@@ -1,3 +1,6 @@
+import { cleanPrompt, renderPrompt } from "@/modules/prompts";
+import agentGeneratePrompt from "@/modules/prompts/text/agent-generate.md";
+
 export const DEFAULT_AGENT_SYSTEM_PROMPT_PLACEHOLDER =
   "Empty uses the default system prompt. Describe how this agent should behave, its tone, and any workflow rules.";
 
@@ -14,20 +17,19 @@ export function buildAgentGeneratePrompt(input: {
   existingNames: string[];
   hasPrompt: boolean;
 }) {
-  return [
-    `Create an agent configuration based on this request: "${input.description}".`,
-    input.hasPrompt
-      ? "Keep the existing name and description unless they clearly conflict with the request."
-      : "",
-    `IMPORTANT: The following identifiers already exist and must NOT be used: ${
-      input.existingNames.length > 0
-        ? input.existingNames.join(", ")
-        : "(none)"
-    }. Also avoid these reserved identifiers: ${RESERVED_NAMES.join(", ")}.`,
-    'Return ONLY a JSON object with exactly these keys: {"name": kebab-case-identifier, "description": one sentence describing when to use the agent, "systemPrompt": full markdown system prompt for the agent}. No other text, do not wrap in backticks.',
-  ]
-    .filter(Boolean)
-    .join("\n\n");
+  return cleanPrompt(
+    renderPrompt(agentGeneratePrompt, {
+      description: input.description,
+      existingClause: input.hasPrompt
+        ? "Keep the existing name and description unless they clearly conflict with the request."
+        : "",
+      existingNames:
+        input.existingNames.length > 0
+          ? input.existingNames.join(", ")
+          : "(none)",
+      reservedNames: RESERVED_NAMES.join(", "),
+    }),
+  );
 }
 
 function extractJsonCandidate(text: string) {

@@ -4,10 +4,12 @@ import {
   MIX_JOB_TIMEOUT_MS,
   RENDER_PAGE_SILENCE_MS,
   SCENE_PREVIEW_JOB_TIMEOUT_MS,
+  SCENE_PREVIEW_MAX_JOB_MS,
   SCENE_PREVIEW_START_TIMEOUT_MS,
   mixJobTimeoutError,
   renderPageInactivityError,
   scenePreviewJobTimeoutError,
+  scenePreviewMaxTimeoutError,
   scenePreviewStartTimeoutError,
 } from "@/modules/preview/video-job-bounds";
 
@@ -20,9 +22,13 @@ describe("video job bounds", () => {
     expect(MIX_JOB_TIMEOUT_MS).toBeLessThan(5 * 60_000);
     expect(RENDER_PAGE_SILENCE_MS).toBeLessThan(5 * 60_000);
     expect(SCENE_PREVIEW_JOB_TIMEOUT_MS).toBeLessThan(5 * 60_000);
+    expect(SCENE_PREVIEW_MAX_JOB_MS).toBeLessThan(5 * 60_000);
     expect(SCENE_PREVIEW_START_TIMEOUT_MS).toBeGreaterThan(0);
     expect(SCENE_PREVIEW_JOB_TIMEOUT_MS).toBeGreaterThan(
       SCENE_PREVIEW_START_TIMEOUT_MS,
+    );
+    expect(SCENE_PREVIEW_MAX_JOB_MS).toBeGreaterThan(
+      SCENE_PREVIEW_JOB_TIMEOUT_MS,
     );
     // The 180s pair derives from the same served-audio decode mathematics.
     expect(MIX_JOB_TIMEOUT_MS).toBe(RENDER_PAGE_SILENCE_MS);
@@ -35,7 +41,10 @@ describe("video job bounds", () => {
       "did not start within 15s (3 timestamps",
     );
     expect(scenePreviewJobTimeoutError(job, 2).message).toContain(
-      "timed out after 60s (2/3 frames captured, 3 timestamps",
+      "stalled for 60s without a new frame (2/3 frames captured, 3 timestamps",
+    );
+    expect(scenePreviewMaxTimeoutError(job, 2).message).toContain(
+      `gave up after ${SCENE_PREVIEW_MAX_JOB_MS / 1000}s (2/3 frames captured, 3 timestamps`,
     );
   });
 

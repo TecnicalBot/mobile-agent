@@ -64,6 +64,13 @@ export const MAX_DIRECT_SERVE_BYTES = 1024 * 1024 * 1024;
  */
 export const TRANSCODE_TARGET_BYTES = 12 * 1024 * 1024;
 export const TRANSCODE_MAX_DIMENSION = 1280;
+/**
+ * Fallback (no asset server) documents carry every asset as a base64 data URI
+ * inside one JS string that the WebView then parses. Past this size the
+ * preview OOMs or misses its start bound, so that lane fails with an
+ * actionable message instead of hanging the whole turn.
+ */
+export const MAX_INLINE_DOCUMENT_CHARS = 32 * 1024 * 1024;
 
 const SUPPORTED_IMAGE_MIME_TYPES = new Set([
   "image/jpeg",
@@ -256,7 +263,26 @@ async function inlineAssetUris(
   warnings?: string[],
 ): Promise<{ html: string; files: string[] }> {
   const files: string[] = [];
-  let next = html;
+  // Replace every reference in one pass at the end instead of `split().join()`
+  // per asset: each of those rewrites copies the whole growing document, so a
+  // media-heavy fallback scene was quadratic (and OOM-prone) in JS.
+  const dataUris = new Map<string, string>();
+  const audioUris = new Map<string, string>();
+  let documentChars = html.length;
+
+  function addDataUri(id: string, uri: string) {
+    const ref = `workspace://${id}`;
+    if (kind === "audio") audioUris.set(id, uri);
+    else dataUris.set(ref, uri);
+    documentChars += uri.length - ref.length;
+    if (documentChars > MAX_INLINE_DOCUMENT_CHARS) {
+      throw new Error(
+        `The scene's media is too large to inline (${formatBytes(documentChars)} document). ` +
+          `The local asset server is unavailable, so use fewer or smaller images and clips, then retry.`,
+      );
+    }
+  }
+
   for (const id of ids) {
     const record = await repository.getById(id);
     if (!record) {
@@ -299,9 +325,7 @@ async function inlineAssetUris(
         );
       }
       files.push(record.displayName);
-      next = next
-        .split(`workspace://${id}`)
-        .join(buildAudioDataUri(prepared.mimeType, prepared.bytes));
+      addDataUri(id, buildAudioDataUri(prepared.mimeType, prepared.bytes));
       if (prepared.warning && warnings) warnings.push(prepared.warning);
       continue;
     }
@@ -323,11 +347,18 @@ async function inlineAssetUris(
       bytes.length,
     );
     files.push(record.displayName);
-    const uri = buildAudioDataUri(mimeType, bytes);
-    next =
-      kind === "audio"
-        ? replaceWorkspaceAudioRef(next, id, uri)
-        : next.split(`workspace://${id}`).join(uri);
+    addDataUri(id, buildAudioDataUri(mimeType, bytes));
+  }
+
+  let next = html;
+  if (dataUris.size > 0) {
+    next = next.replace(
+      /workspace:\/\/([A-Za-z0-9][A-Za-z0-9_-]*)/g,
+      (match) => dataUris.get(match) ?? match,
+    );
+  }
+  for (const [id, uri] of audioUris) {
+    next = replaceWorkspaceAudioRef(next, id, uri);
   }
   return { html: next, files };
 }

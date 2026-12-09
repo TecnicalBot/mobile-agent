@@ -1597,6 +1597,9 @@ export async function executeClaimedAgentRun(
               // Without this, long renders in folder chats never reset the
               // inactivity timer and the run aborts at 5 min mid-render.
               onProgress: () => markActivity(),
+              // Preview/render media preparation (clip transcoding, large
+              // documents) has no byte progress; keep the run alive.
+              onActivity: () => markActivity(),
               supportsImageInput: resolvedModel.supportsImageInput,
               supportsAudioInput: resolvedModel.supportsAudioInput,
               supportsVideoInput: resolvedModel.supportsVideoInput,
@@ -1630,6 +1633,9 @@ export async function executeClaimedAgentRun(
               session: activeFolderSession,
               onRecord: handleToolExecutionRecord,
               onProgress: () => markActivity(),
+              // Preview/render media preparation has no byte progress; keep
+              // the run alive while clips transcode and documents are written.
+              onActivity: () => markActivity(),
               supportsImageInput: resolvedModel.supportsImageInput,
               supportsAudioInput: resolvedModel.supportsAudioInput,
               supportsVideoInput: resolvedModel.supportsVideoInput,

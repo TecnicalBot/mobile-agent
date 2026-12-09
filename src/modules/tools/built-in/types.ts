@@ -15,6 +15,12 @@ export type WorkspaceToolFactoryParams = {
     bytesWritten: number;
     totalBytes: number;
   }) => void;
+  /**
+   * Liveness heartbeat for tools whose long preparation steps (media
+   * transcoding, file I/O) have no byte progress to report. The run uses this
+   * to keep its inactivity timer from aborting mid-tool.
+   */
+  onActivity?: () => void;
   onRecord?: (record: ToolExecutionRecord) => void;
   repository: WorkspaceRepository;
   /**

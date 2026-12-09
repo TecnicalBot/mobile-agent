@@ -22,6 +22,7 @@ import {
   createRecord,
   summarizeValue,
 } from "@/modules/tools/built-in/shared";
+import { startActivityHeartbeat } from "@/modules/tools/built-in/activity";
 import type { WorkspaceToolFactoryParams } from "@/modules/tools/built-in/types";
 
 const MAX_HTML_CHARS = 2_000_000;
@@ -42,6 +43,7 @@ export type { SegmentRenderResult };
  */
 export function createRenderVideoTool({
   conversationId,
+  onActivity,
   onProgress,
   onRecord,
   repository,
@@ -93,7 +95,14 @@ export function createRenderVideoTool({
         duration: duration ?? null,
       });
 
+      // Clip transcoding and served-asset preparation can run for minutes with
+      // no progress event; keep the run's inactivity timer from aborting the
+      // turn before the render starts.
+      let stopActivityHeartbeat: (() => void) | null = null;
+
       try {
+        stopActivityHeartbeat = startActivityHeartbeat(onActivity);
+
         const rawHtml = await resolveHtml({
           fileId,
           html,
@@ -227,6 +236,8 @@ export function createRenderVideoTool({
           }),
         );
         throw error;
+      } finally {
+        stopActivityHeartbeat?.();
       }
     },
   });

@@ -1,3 +1,4 @@
+import { VIDEO_AUDIO_ANALYSIS_SCRIPT } from "@/modules/preview/video-audio-analysis";
 import { VIDEO_CLIP_TIMELINE_SCRIPT } from "@/modules/preview/video-clip-timeline";
 import { VIDEO_CHROMA_KEY_SCRIPT } from "@/modules/preview/video-chroma-key";
 
@@ -12,12 +13,19 @@ import { VIDEO_CHROMA_KEY_SCRIPT } from "@/modules/preview/video-chroma-key";
  * back. Two render passes per timestamp let seek-chasing scenes settle: the
  * first triggers async seeks/decodes, the second paints the settled frame.
  *
+ * A declared `speech` track is real, not a stub: the analysis API normalizes
+ * its segments and hands render the same `activeText(t)` / `activeSegment(t)`
+ * the export uses, so voice-over captions can be checked at their timestamps.
+ * File-backed `audio.tracks` are fetched and decoded in the page and analyzed
+ * with the same API the export uses, so `audio.ready`, beats, envelopes, and
+ * pitch match the rendered soundtrack; synth-only tracks stay stubbed with a
+ * warning.
+ *
  * Approximate by design (async media, no audio playback) — the render is
  * truth. A tainted canvas fails capture here first, before export time.
  *
  * Plain ES5 string (no backticks, template markers, or backslashes) like the
- * recorder string, and Node-testable with DOM stubs. Test-only knobs via
- * `window.__mobileAgentScenePreviewConfig = { settleMs, readyTimeoutMs }`.
+ * recorder string, and Node-testable with DOM stubs.
  */
 export const VIDEO_PREVIEW_SCRIPT = `(function () {
   var cancelled = false;
@@ -61,6 +69,136 @@ export const VIDEO_PREVIEW_SCRIPT = `(function () {
       activeIndex: negOne, segmentAt: none, activeSegment: none,
       activeText: emptyText, progress: zero, nextStart: none
     };
+  }
+
+  // A contract speech track is plain data, so the preview can place captions
+  // exactly where the export will without decoding the soundtrack.
+  function buildSpeechApi(contract) {
+    var analysis = window.__mobileAgentAudioAnalysis;
+    var duration = Number(contract && contract.duration);
+    if (analysis && typeof analysis.createSpeechApi === 'function' && isFinite(duration) && duration > 0) {
+      try {
+        var api = analysis.createSpeechApi(contract.speech, duration);
+        if (api) return api;
+      } catch (_) {}
+    }
+    return stubSpeech();
+  }
+
+  // File tracks are plain data, so a preview can decode the same soundtrack
+  // the export mixes and hand render the same reactive features. Synth tracks
+  // need the full synth engine, so they are skipped with a warning.
+  function readFileCues(contract, duration) {
+    var audio = contract && contract.audio;
+    if (!audio || typeof audio !== 'object') return null;
+    var tracks = audio.tracks;
+    if (Object.prototype.toString.call(tracks) !== '[object Array]') return null;
+    var master = Number(audio.master);
+    if (!isFinite(master)) master = 1;
+    if (master < 0) master = 0;
+    if (master > 1) master = 1;
+    var cues = [];
+    var skipped = 0;
+    for (var i = 0; i < tracks.length && cues.length < 8; i += 1) {
+      var raw = tracks[i];
+      if (!raw || typeof raw !== 'object') continue;
+      var src = typeof raw.file === 'string' ? raw.file : '';
+      if (!src) { skipped += 1; continue; }
+      var start = Number(raw.start);
+      if (!isFinite(start) || start < 0) start = 0;
+      if (start >= duration) continue;
+      var maxDur = Math.max(0, duration - start);
+      var cueDur = raw.duration == null ? maxDur : Number(raw.duration);
+      if (!isFinite(cueDur) || cueDur < 0) cueDur = maxDur;
+      if (cueDur > maxDur) cueDur = maxDur;
+      if (!(cueDur > 0)) continue;
+      var volume = raw.volume == null ? 0.8 : Number(raw.volume);
+      if (!isFinite(volume)) volume = 0.8;
+      if (volume < 0) volume = 0;
+      if (volume > 1) volume = 1;
+      var offset = Number(raw.offset);
+      if (!isFinite(offset) || offset < 0) offset = 0;
+      cues.push({
+        src: src, start: start, offset: offset, duration: cueDur,
+        loop: raw.loop === true, volume: volume,
+        fadeIn: Math.max(0, Number(raw.fadeIn) || 0),
+        fadeOut: Math.max(0, Number(raw.fadeOut) || 0)
+      });
+    }
+    return { master: master, cues: cues, skipped: skipped };
+  }
+
+  function decodeCue(cue) {
+    var Offline = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    if (!Offline) return Promise.reject(new Error('Offline audio is unavailable.'));
+    var context = new Offline(1, 1, 48000);
+    return fetch(cue.src)
+      .then(function (response) {
+        if (!response.ok) throw new Error('Could not load the soundtrack.');
+        return response.arrayBuffer();
+      })
+      .then(function (bytes) {
+        return new Promise(function (resolve, reject) {
+          var maybe = context.decodeAudioData(bytes, resolve, reject);
+          if (maybe && typeof maybe.then === 'function') maybe.then(resolve, reject);
+        });
+      })
+      .then(function (buffer) {
+        var channels = [];
+        for (var c = 0; c < buffer.numberOfChannels; c += 1) {
+          channels.push(buffer.getChannelData(c));
+        }
+        return { channels: channels, sampleRate: buffer.sampleRate };
+      });
+  }
+
+  // Always resolves: a failed analysis must not fail the preview, it only
+  // leaves render with the silent stub and a warning.
+  function buildAudioApi(contract, duration) {
+    var analysis = window.__mobileAgentAudioAnalysis;
+    var schedule = analysis ? readFileCues(contract, duration) : null;
+    if (!schedule || duration <= 0) return Promise.resolve({ api: stubAudio(), warning: null });
+    if (schedule.cues.length === 0) {
+      if (!analysis || schedule.skipped === 0) return Promise.resolve({ api: stubAudio(), warning: null });
+      return Promise.resolve({
+        api: stubAudio(),
+        warning: 'Synth-only audio tracks are not analyzed in previews; the export uses them.'
+      });
+    }
+    var seconds = Math.min(duration, analysis.MAX_SECONDS || 45);
+    var chain = Promise.resolve([]);
+    for (var i = 0; i < schedule.cues.length; i += 1) {
+      (function (cue) {
+        chain = chain.then(function (clips) {
+          return decodeCue(cue).then(function (decoded) {
+            clips.push({
+              channels: decoded.channels, sampleRate: decoded.sampleRate,
+              start: cue.start, offset: cue.offset, duration: cue.duration,
+              loop: cue.loop, volume: cue.volume, fadeIn: cue.fadeIn, fadeOut: cue.fadeOut
+            });
+            return clips;
+          });
+        });
+      })(schedule.cues[i]);
+    }
+    return chain.then(function (clips) {
+      var samples = analysis.mixClipsToMono(clips, seconds, 48000, schedule.master);
+      var features = analysis.analyzeAudio(samples, 48000, seconds);
+      var api = analysis.createAudioApi(features);
+      var warnings = [];
+      if (schedule.skipped > 0) {
+        warnings.push('Synth audio tracks are not analyzed in previews; file tracks are.');
+      }
+      if (seconds < duration) {
+        warnings.push('Preview audio features cover the first ' + Math.round(seconds) + 's; the export analyzes each segment.');
+      }
+      return { api: api && api.ready ? api : stubAudio(), warning: warnings.length > 0 ? warnings.join(' ') : null };
+    }).catch(function (error) {
+      return {
+        api: stubAudio(),
+        warning: 'Audio analysis failed; the preview shows the no-audio state: ' + String((error && error.message) || error)
+      };
+    });
   }
 
   function findCanvas(contract) {
@@ -254,10 +392,19 @@ export const VIDEO_PREVIEW_SCRIPT = `(function () {
     for (var i = 0; i < videos.length; i += 1) {
       try { videos[i].muted = true; videos[i].pause(); } catch (_) {}
     }
-    var audioApi = stubAudio();
-    var speechApi = stubSpeech();
-    mediaReady(cfg.readyTimeoutMs).then(function (media) {
+    var speechApi = buildSpeechApi(contract);
+    try { window.MOBILE_AGENT_VIDEO_SPEECH = speechApi; } catch (_) {}
+    // Scene code may read the mirror while media is still loading; keep the
+    // documented shape available, then replace it with the analyzed object.
+    try { window.MOBILE_AGENT_VIDEO_AUDIO = stubAudio(); } catch (_) {}
+    var duration = Number(contract.duration);
+    if (!isFinite(duration) || duration < 0) duration = 0;
+    Promise.all([buildAudioApi(contract, duration), mediaReady(cfg.readyTimeoutMs)]).then(function (resolved) {
+      var audioApi = resolved[0].api;
+      var media = resolved[1];
+      try { window.MOBILE_AGENT_VIDEO_AUDIO = audioApi; } catch (_) {}
       var warnings = media.warnings;
+      if (resolved[0].warning) warnings.push(resolved[0].warning);
       var chain = Promise.resolve();
       for (var k = 0; k < list.length; k += 1) {
         (function (t) {
@@ -298,10 +445,11 @@ export const VIDEO_PREVIEW_SCRIPT = `(function () {
 
 /**
  * Wraps a scene document with the preview runner, mirroring
- * `buildVideoExportDocument` (preview script only — no recorder).
+ * `buildVideoExportDocument` (analysis API plus preview script — no recorder;
+ * the runner decodes file tracks itself and analyzes them in-page).
  */
 export function buildScenePreviewDocument(html: string): string {
-  const script = `\n<script>${VIDEO_CLIP_TIMELINE_SCRIPT}</script>\n<script>${VIDEO_CHROMA_KEY_SCRIPT}</script>\n<script>${VIDEO_PREVIEW_SCRIPT}</script>\n`;
+  const script = `\n<script>${VIDEO_CLIP_TIMELINE_SCRIPT}</script>\n<script>${VIDEO_CHROMA_KEY_SCRIPT}</script>\n<script>${VIDEO_AUDIO_ANALYSIS_SCRIPT}</script>\n<script>${VIDEO_PREVIEW_SCRIPT}</script>\n`;
   const lower = html.toLowerCase();
   const index = lower.lastIndexOf("</body>");
   if (index === -1) return `${html}${script}`;

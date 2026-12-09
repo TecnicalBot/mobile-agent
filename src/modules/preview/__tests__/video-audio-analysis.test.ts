@@ -855,6 +855,16 @@ describe("createSpeechApi", () => {
     expect(s.duration).toBe(5);
   });
 
+  it("collapses whitespace without deleting the letter s", () => {
+    // The script is built from a template literal: an unescaped \s there
+    // becomes /s+/, which used to blank every 's' in the caption text.
+    const s = api().createSpeechApi(
+      { segments: [{ start: 0, end: 1, text: "  first   song\n is  here  " }] },
+      10,
+    );
+    expect(s.activeText(0.5)).toBe("first song is here");
+  });
+
   it("clamps spans to the video duration", () => {
     const s = api().createSpeechApi(
       {

@@ -249,6 +249,28 @@ describe("inlineImageAssets", () => {
     expect(mocks.getById).toHaveBeenCalledWith("img-1");
   });
 
+  it("rewrites every fallback reference in one pass, including shared prefixes", async () => {
+    workspaceFile("photo.jpg", "image/jpeg");
+    const html = `<img src="workspace://img-1"><img src="workspace://img-12">`;
+
+    const { html: out } = await inlineImageAssets(html, repository());
+
+    expect(out.match(/data:image\/jpeg;base64,/g)).toHaveLength(2);
+    expect(out).not.toContain("workspace://");
+  });
+
+  it("fails clearly when the fallback document would exceed the inline budget", async () => {
+    // Two 15 MB images are each acceptable on their own, but inlined together
+    // they blow the one-document budget the data-URI lane can safely build.
+    workspaceFile("big.png", "image/png");
+    mocks.bytes = new Uint8Array(15 * 1024 * 1024);
+    const html = `<img src="workspace://img-1"><img src="workspace://img-2"><img src="workspace://img-3">`;
+
+    await expect(inlineImageAssets(html, repository())).rejects.toThrow(
+      /too large to inline.*local asset server is unavailable/s,
+    );
+  });
+
   it("passes through HTML with no images", async () => {
     const { html: out, imageFiles } = await inlineImageAssets(
       "<p>nope</p>",

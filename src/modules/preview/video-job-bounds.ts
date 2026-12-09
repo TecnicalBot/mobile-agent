@@ -36,7 +36,19 @@
  */
 
 export const SCENE_PREVIEW_START_TIMEOUT_MS = 15_000;
+/**
+ * Preview inactivity bound: how long the page may go without posting a frame.
+ * Re-armed by every captured frame, so a media-heavy storyboard that advances
+ * slowly is not killed by a fixed wall clock — only a page that genuinely
+ * stalls fails here.
+ */
 export const SCENE_PREVIEW_JOB_TIMEOUT_MS = 60_000;
+/**
+ * Absolute ceiling for one preview document. Kept under the run-level
+ * inactivity timeout so a broken scene fails with a preview-specific message
+ * instead of aborting the whole turn.
+ */
+export const SCENE_PREVIEW_MAX_JOB_MS = 240_000;
 export const MIX_JOB_TIMEOUT_MS = 180_000;
 export const RENDER_PAGE_SILENCE_MS = 180_000;
 
@@ -69,16 +81,32 @@ export function scenePreviewStartTimeoutError(job: {
   );
 }
 
-/** The preview page started but never finished all timestamps. */
+/** The preview page started but stopped producing frames. */
 export function scenePreviewJobTimeoutError(
   job: { html: string; times: number[] },
   framesCaptured: number,
 ): Error {
   const bound = seconds(SCENE_PREVIEW_JOB_TIMEOUT_MS);
   return new Error(
-    `Scene preview timed out after ${bound}s ` +
+    `Scene preview stalled for ${bound}s without a new frame ` +
       `(${framesCaptured}/${job.times.length} frames captured, ${describeScenePreviewJob(job)}). ` +
       `Try fewer timestamps or a smaller document.`,
+  );
+}
+
+/**
+ * The preview kept making progress but never finished inside the absolute
+ * ceiling. Names the ceiling so the caller can distinguish this from a stall.
+ */
+export function scenePreviewMaxTimeoutError(
+  job: { html: string; times: number[] },
+  framesCaptured: number,
+): Error {
+  const bound = seconds(SCENE_PREVIEW_MAX_JOB_MS);
+  return new Error(
+    `Scene preview gave up after ${bound}s ` +
+      `(${framesCaptured}/${job.times.length} frames captured, ${describeScenePreviewJob(job)}). ` +
+      `Ask for fewer timestamps or simplify the scene's media.`,
   );
 }
 

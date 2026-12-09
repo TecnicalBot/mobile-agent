@@ -4,9 +4,11 @@ import {
   hasScenePreviewHost,
   requestScenePreview,
   SCENE_PREVIEW_JOB_TIMEOUT_MS,
+  SCENE_PREVIEW_MAX_JOB_MS,
   SCENE_PREVIEW_START_TIMEOUT_MS,
   describeScenePreviewJob,
   scenePreviewJobTimeoutError,
+  scenePreviewMaxTimeoutError,
   scenePreviewStartTimeoutError,
   subscribeScenePreview,
   type ScenePreviewJob,
@@ -102,6 +104,10 @@ describe("preview timeout diagnostics", () => {
     );
     // 5 min run inactivity timeout must not be the first thing to fire.
     expect(SCENE_PREVIEW_JOB_TIMEOUT_MS).toBeLessThan(5 * 60_000);
+    expect(SCENE_PREVIEW_MAX_JOB_MS).toBeLessThan(5 * 60_000);
+    expect(SCENE_PREVIEW_MAX_JOB_MS).toBeGreaterThan(
+      SCENE_PREVIEW_JOB_TIMEOUT_MS,
+    );
   });
 
   it("describes the job for error messages", () => {
@@ -120,10 +126,17 @@ describe("preview timeout diagnostics", () => {
     expect(error.message).toContain("fewer timestamps");
   });
 
-  it("reports a job timeout with captured progress", () => {
+  it("reports a job stall with captured progress", () => {
     const error = scenePreviewJobTimeoutError(job, 2);
-    expect(error.message).toContain("timed out after 60s");
+    expect(error.message).toContain("stalled for 60s without a new frame");
     expect(error.message).toContain("2/3 frames captured");
     expect(error.message).toContain("3 timestamps");
+  });
+
+  it("reports hitting the absolute ceiling separately from a stall", () => {
+    const error = scenePreviewMaxTimeoutError(job, 2);
+    expect(error.message).toContain(`gave up after ${SCENE_PREVIEW_MAX_JOB_MS / 1000}s`);
+    expect(error.message).toContain("2/3 frames captured");
+    expect(error.message).not.toContain("stalled");
   });
 });

@@ -68,9 +68,11 @@ export function hasScenePreviewHost(): boolean {
 export {
   SCENE_PREVIEW_START_TIMEOUT_MS,
   SCENE_PREVIEW_JOB_TIMEOUT_MS,
+  SCENE_PREVIEW_MAX_JOB_MS,
   describeScenePreviewJob,
   scenePreviewStartTimeoutError,
   scenePreviewJobTimeoutError,
+  scenePreviewMaxTimeoutError,
 } from "@/modules/preview/video-job-bounds";
 
 /**

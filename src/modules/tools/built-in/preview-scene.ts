@@ -14,6 +14,7 @@ import {
   createRecord,
   summarizeValue,
 } from "@/modules/tools/built-in/shared";
+import { startActivityHeartbeat } from "@/modules/tools/built-in/activity";
 import type { WorkspaceToolFactoryParams } from "@/modules/tools/built-in/types";
 import { resolveHtml } from "@/modules/tools/built-in/render-video";
 
@@ -108,6 +109,7 @@ function base64ToBytes(base64: string): Uint8Array {
  * image and clip assets are, exactly as for export.
  */
 export function createPreviewSceneTool({
+  onActivity,
   onRecord,
   repository,
   supportsImageInput = true,
@@ -179,7 +181,14 @@ export function createPreviewSceneTool({
         layout,
       });
 
+      // Preparing media can spend minutes inside one native transcode with no
+      // progress event. Without the heartbeat the run's 5 min inactivity timer
+      // aborts the whole turn mid-preview.
+      let stopActivityHeartbeat: (() => void) | null = null;
+
       try {
+        stopActivityHeartbeat = startActivityHeartbeat(onActivity);
+
         const rawHtml = await resolveHtml({
           fileId,
           html,
@@ -325,6 +334,8 @@ export function createPreviewSceneTool({
           }),
         );
         throw error;
+      } finally {
+        stopActivityHeartbeat?.();
       }
     },
     // Without this the SDK ships execute's return (including the storyboard

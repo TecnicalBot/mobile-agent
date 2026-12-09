@@ -6,9 +6,11 @@ import { buildScenePreviewDocument } from "@/modules/preview/video-preview-scrip
 import { createSceneDocument } from "@/modules/preview/scene-document";
 import {
   SCENE_PREVIEW_JOB_TIMEOUT_MS,
+  SCENE_PREVIEW_MAX_JOB_MS,
   SCENE_PREVIEW_START_TIMEOUT_MS,
   describeScenePreviewJob,
   scenePreviewJobTimeoutError,
+  scenePreviewMaxTimeoutError,
   scenePreviewStartTimeoutError,
   subscribeScenePreview,
   type ScenePreviewFrame,
@@ -54,6 +56,7 @@ export function ScenePreviewHost() {
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const startTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const jobTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const maxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const startedRef = useRef(false);
 
   const clearTimers = useCallback(() => {
@@ -68,6 +71,10 @@ export function ScenePreviewHost() {
     if (jobTimerRef.current) {
       clearTimeout(jobTimerRef.current);
       jobTimerRef.current = null;
+    }
+    if (maxTimerRef.current) {
+      clearTimeout(maxTimerRef.current);
+      maxTimerRef.current = null;
     }
   }, []);
 
@@ -114,6 +121,25 @@ export function ScenePreviewHost() {
     [finishJob, settle],
   );
 
+  /**
+   * Re-arms the stall bound. Every captured frame counts as progress, so a
+   * scene whose many clips seek slowly finishes instead of dying at a fixed
+   * 60s wall — only a page that stops posting frames gets cut off.
+   */
+  const armJobTimeout = useCallback(
+    (job: ScenePreviewJob) => {
+      if (jobTimerRef.current) {
+        clearTimeout(jobTimerRef.current);
+      }
+      jobTimerRef.current = setTimeout(() => {
+        if (jobRef.current === job) {
+          stopActive(scenePreviewJobTimeoutError(job, framesRef.current.length));
+        }
+      }, SCENE_PREVIEW_JOB_TIMEOUT_MS);
+    },
+    [stopActive],
+  );
+
   const beginPreview = useCallback(
     (job: ScenePreviewJob) => {
       jobRef.current = job;
@@ -137,14 +163,15 @@ export function ScenePreviewHost() {
         }
       }, SCENE_PREVIEW_START_TIMEOUT_MS);
       // The page started but stalled mid-storyboard (heavy media, a render
-      // that never settles). Report progress so far instead of hanging.
-      jobTimerRef.current = setTimeout(() => {
+      // that never settles). Report progress so far instead of hanging; a
+      // captured frame re-arms this timer via `armJobTimeout`.
+      armJobTimeout(job);
+      // However many frames trickle in, one document may not run forever.
+      maxTimerRef.current = setTimeout(() => {
         if (jobRef.current === job) {
-          stopActive(
-            scenePreviewJobTimeoutError(job, framesRef.current.length),
-          );
+          stopActive(scenePreviewMaxTimeoutError(job, framesRef.current.length));
         }
-      }, SCENE_PREVIEW_JOB_TIMEOUT_MS);
+      }, SCENE_PREVIEW_MAX_JOB_MS);
 
       void (async () => {
         try {
@@ -180,7 +207,7 @@ export function ScenePreviewHost() {
         setActive(true);
       })();
     },
-    [clearTimers, stopActive],
+    [armJobTimeout, clearTimers, stopActive],
   );
 
   // Drain the queue one preview at a time.
@@ -231,12 +258,22 @@ export function ScenePreviewHost() {
       `window.__startMobileAgentScenePreview ? (window.__startMobileAgentScenePreview(${JSON.stringify(job.times)}), true) : false;`,
     );
     if (triesLeft > 0) {
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
       retryTimerRef.current = setTimeout(
         () => attemptStart(triesLeft - 1),
         START_RETRY_MS,
       );
     }
   }, []);
+
+  const handleLoadProgress = useCallback(
+    () => attemptStart(START_ATTEMPTS),
+    [attemptStart],
+  );
+  const handleLoadEnd = useCallback(
+    () => attemptStart(START_ATTEMPTS),
+    [attemptStart],
+  );
 
   const handleRenderProcessGone = useCallback(
     (event: { nativeEvent: { didCrash?: boolean } }) => {
@@ -287,6 +324,7 @@ export function ScenePreviewHost() {
       }
       if (message.type === "mobileAgentPreviewFrame" && message.frame) {
         framesRef.current.push(message.frame);
+        if (jobRef.current === job) armJobTimeout(job);
       } else if (message.type === "mobileAgentPreviewDone") {
         const frames = [...framesRef.current].sort((a, b) => a.time - b.time);
         settle(job, {
@@ -307,7 +345,7 @@ export function ScenePreviewHost() {
         finishJob();
       }
     },
-    [finishJob, settle],
+    [armJobTimeout, finishJob, settle],
   );
 
   if (!canPreview) return null;
@@ -331,7 +369,13 @@ export function ScenePreviewHost() {
         mediaPlaybackRequiresUserAction={false}
         allowFileAccess
         originWhitelist={["file://*", "http://*", "https://*"]}
-        onLoadEnd={() => attemptStart(START_ATTEMPTS)}
+        onLoadEnd={handleLoadEnd}
+        // Images and clips block the page's load event, so a media-heavy scene
+        // can spend the whole start bound loading subresources before
+        // `onLoadEnd` fires. Try the runner as soon as loading starts; the
+        // inject is a no-op until the inline runner script exists, and each
+        // progress tick restarts the retry chain.
+        onLoadProgress={handleLoadProgress}
         onMessage={handleMessage}
         onError={handleWebViewError}
         onHttpError={handleWebViewError}

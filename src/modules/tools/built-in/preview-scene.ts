@@ -4,6 +4,7 @@ import { z } from "zod";
 import { createWorkspaceFileService, resolveWorkspaceFile } from "@/core/services/workspace-file-service";
 import { readContractDuration } from "@/modules/preview/video-audio";
 import {
+  inlineAudioAssets,
   inlineImageAssets,
   inlineVideoAssets,
 } from "@/modules/preview/video-assets";
@@ -215,8 +216,16 @@ export function createPreviewSceneTool({
         // Image and clip assets inline exactly as for export, minus the native
         // caches that only change render speed; a preview must open now.
         const { html: imageHtml } = await inlineImageAssets(rawHtml, repository);
-        const { html: sceneHtml, warnings: clipWarnings } = await inlineVideoAssets(
+        const { html: videoHtml, warnings: clipWarnings } = await inlineVideoAssets(
           imageHtml,
+          repository,
+          "preview",
+        );
+        // The preview now decodes and analyzes the contract's file tracks, so
+        // audio references must resolve inside the hidden host too. Preview
+        // mode serves the source file (no native PCM transcode).
+        const { html: sceneHtml } = await inlineAudioAssets(
+          videoHtml,
           repository,
           "preview",
         );

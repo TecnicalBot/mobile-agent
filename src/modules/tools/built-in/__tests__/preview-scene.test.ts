@@ -156,11 +156,16 @@ describe("previewScene", () => {
     );
   });
 
-  it("inlines images and clips but leaves audio tracks alone", async () => {
+  it("inlines image, clip, and audio references for the hidden host", async () => {
     const tool = createPreviewSceneTool({
       repository: repository({
         "img-1": jpegFile("photo.jpg", "image/jpeg"),
-        "vid-1": { displayName: "clip.mp4", mimeType: "video/mp4" },
+        "vid-1": { displayName: "clip.mp4", mimeType: "video/mp4", relativePath: "clip.mp4" },
+        "audio-1": {
+          displayName: "voice.mp4",
+          mimeType: "video/mp4",
+          relativePath: "voice.mp4",
+        },
       }),
       onRecord: () => {},
     });
@@ -170,13 +175,29 @@ describe("previewScene", () => {
     const html = `<html><body><img src="workspace://img-1"><video src="workspace://vid-1"></video>
       <script>window.MOBILE_AGENT_VIDEO = { duration: 2, fps: 5, render: function () {},
         audio: { tracks: [{ file: "workspace://audio-1" }] } };</script></body></html>`;
-    // Unknown to getById: if audio inlining ran, this would throw there.
     // Zero frames throws after the preview resolves — assert on the doc instead.
     await expect(execute(tool, { html, duration: 2 })).rejects.toThrow(/no frames/);
     const doc = mocks.requestScenePreview.mock.calls[0][0] as string;
     expect(doc).not.toContain("workspace://img-1");
     expect(doc).not.toContain("workspace://vid-1");
-    expect(doc).toContain("workspace://audio-1");
+    // File tracks must resolve in the preview page, or render never sees them.
+    expect(doc).not.toContain("workspace://audio-1");
+    expect(doc).toContain("data:video/mp4;base64,");
+  });
+
+  it("fails fast when an audio track points at a missing file", async () => {
+    const tool = createPreviewSceneTool({
+      repository: repository(),
+      onRecord: () => {},
+    });
+    const html = `<html><body><canvas></canvas>
+      <script>window.MOBILE_AGENT_VIDEO = { duration: 2, fps: 5, render: function () {},
+        audio: { tracks: [{ file: "workspace://audio-missing" }] } };</script></body></html>`;
+
+    await expect(execute(tool, { html, duration: 2 })).rejects.toThrow(
+      /No workspace audio file found with id audio-missing/,
+    );
+    expect(mocks.requestScenePreview).not.toHaveBeenCalled();
   });
 
   it("storyboards scenes longer than the 45 s render segment", async () => {

@@ -1073,7 +1073,9 @@ export const VIDEO_AUDIO_ANALYSIS_SCRIPT = `(function () {
       var start = Number(raw.start);
       var end = Number(raw.end);
       if (!isFinite(start) || !isFinite(end)) continue;
-      var text = typeof raw.text === 'string' ? raw.text.replace(/\s+/g, ' ').trim() : '';
+      // Escaped so the template literal emits a real \\s: unescaped it became
+      // /s+/ and erased every 's' from the captions.
+      var text = typeof raw.text === 'string' ? raw.text.replace(/\\s+/g, ' ').trim() : '';
       if (!text) continue;
       if (text.length > MAX_SPEECH_TEXT) text = text.slice(0, MAX_SPEECH_TEXT);
       start = start + offset;

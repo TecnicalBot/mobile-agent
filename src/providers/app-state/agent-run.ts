@@ -63,7 +63,12 @@ import {
   partitionSelectedFiles,
 } from "@/modules/runtime/message-conversion";
 import { modelRuntime } from "@/modules/runtime/model-runtime";
-import { attachmentInspectionContext, loadedSkillNames } from "@/modules/runtime/conversation-evidence";
+import {
+  attachmentInspectionContext,
+  loadedSkillNames,
+  resumeContinuationContext,
+  resumedAssistantText,
+} from "@/modules/runtime/conversation-evidence";
 import { NON_RETRYABLE_CHATGPT_SHARING_CODES } from "@/modules/providers/openai-chatgpt-oauth";
 import {
   buildModelPromptArtifact,
@@ -713,8 +718,15 @@ export async function executeClaimedAgentRun(
     agentName: agent.name,
     runId: run.id,
   };
-  const startingAssistantText =
-    run.status === "resumable" ? "" : assistantMessage.content;
+  /**
+   * A resumed attempt continues the interrupted turn instead of restarting it:
+   * its partial reply is kept, replayed to the model, and paired with a note
+   * describing what the stopped attempt already did.
+   */
+  const isResumedAttempt = run.status === "resumable";
+  const startingAssistantText = isResumedAttempt
+    ? resumedAssistantText(assistantMessage.content)
+    : assistantMessage.content;
 
   await repositories.messageRepository.updateContent({
     id: assistantMessage.id,
@@ -866,7 +878,13 @@ export async function executeClaimedAgentRun(
   try {
     runtimeMessageResult = await convertStoredMessagesToModelMessages({
       messages: persistedMessages.filter(
-        (message) => message.id !== assistantMessage.id &&
+        (message) =>
+          // On resume the interrupted reply is replayed so the model continues
+          // it; a fresh run must not send the placeholder row it is filling.
+          (message.id !== assistantMessage.id ||
+            (isResumedAttempt &&
+              !manualCompaction &&
+              startingAssistantText.trim().length > 0)) &&
           (!manualCompaction || message.id !== run.userMessageId),
       ),
       supportsImageInput: resolvedModel.supportsImageInput,
@@ -935,6 +953,17 @@ export async function executeClaimedAgentRun(
   const toolExecutions = [
     ...(assistantMessage.metadata?.toolExecutions ?? []),
   ] as ToolExecutionRecord[];
+  if (isResumedAttempt && !manualCompaction) {
+    // Replayed as the trailing user turn: the interrupted reply above is the
+    // assistant's own text, so the model continues it rather than restarting.
+    runtimeMessages = [
+      ...runtimeMessages,
+      {
+        role: "user",
+        content: resumeContinuationContext({ toolExecutions }),
+      } as ModelMessage,
+    ];
+  }
   let announcementRequest: AnnouncementRequest | null = null;
   const resolveAnnouncementRequest = (): AnnouncementRequest | null =>
     announcementRequest ??

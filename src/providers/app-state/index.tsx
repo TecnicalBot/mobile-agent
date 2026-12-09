@@ -5487,7 +5487,9 @@ export function AppStateProvider({ children }: AppStateProviderProps) {
             lastRetryAt: null,
             retryCount: 0,
             startedAt: timestamp,
-            status: "resumable",
+            // A resend starts a fresh turn even though it reuses the run row;
+            // "resumable" would replay the discarded reply as a continuation.
+            status: "queued",
             updatedAt: timestamp,
         };
 
@@ -5511,7 +5513,7 @@ export function AppStateProvider({ children }: AppStateProviderProps) {
             lastRetryAt: null,
             retryCount: 0,
             startedAt: timestamp,
-            status: "resumable",
+            status: "queued",
             updatedAt: timestamp,
         });
 
@@ -6411,7 +6413,11 @@ export function AppStateProvider({ children }: AppStateProviderProps) {
 
         await repositoriesRef.current.messageRepository.updateContent({
             id: run.assistantMessageId,
-            content: "",
+            // Resume continues the interrupted reply, so keep its text.
+            content:
+                snapshotRef.current.messages.find(
+                    (message) => message.id === run.assistantMessageId,
+                )?.content ?? "",
             error: null,
             status: "streaming",
         });
@@ -6428,7 +6434,6 @@ export function AppStateProvider({ children }: AppStateProviderProps) {
             messages: current.currentConversation?.id === run.conversationId
                 ? upsertMessages(current.messages, [{
                     ...current.messages.find((m) => m.id === run.assistantMessageId)!,
-                    content: "",
                     error: null,
                     status: "streaming",
                 }])

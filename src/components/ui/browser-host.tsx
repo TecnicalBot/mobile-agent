@@ -294,6 +294,14 @@ export function BrowserHost() {
   const [pending, setPending] = useState<BrowserCommandWithResult[]>([]);
   const [running, setRunning] = useState(false);
   const [pageUrl, setPageUrl] = useState<string | null>(null);
+  // Mounting a WebView starts a Chromium renderer process and a full-viewport
+  // software layer that the compositor redraws on every frame. Doing that at
+  // app launch cost ~0.3 s of startup and a visible slice of GPU per frame on
+  // every screen, even for chats that never browse. Mount on the first
+  // browser command instead; once used it stays warm so cookies, storage, and
+  // history survive between tool calls.
+  const [webViewMounted, setWebViewMounted] = useState(false);
+  const [webViewReady, setWebViewReady] = useState(false);
 
   const webViewRef = useRef<WebView>(null);
   /**
@@ -718,9 +726,11 @@ export function BrowserHost() {
     [execute, finishJob, installBridge, settle, stopActive],
   );
 
-  // Drain the queue one command at a time.
+  // Drain the queue one command at a time. Wait for the lazily mounted view's
+  // first load: a read/click sent before the page has a bridge would otherwise
+  // fail on a blank document.
   useEffect(() => {
-    if (running || pending.length === 0) return;
+    if (!webViewReady || running || pending.length === 0) return;
     const [next, ...rest] = pending;
     setPending(rest);
     if (next.signal?.aborted) {
@@ -728,15 +738,25 @@ export function BrowserHost() {
       return;
     }
     runJob(next);
-  }, [pending, runJob, running, settle]);
+  }, [pending, runJob, running, settle, webViewReady]);
 
   // Collect commands for as long as the browser is usable.
   useEffect(() => {
     if (!active) return;
     return subscribeBrowser((job) => {
+      setWebViewMounted(true);
       setPending((current) => [...current, job]);
     });
   }, [active]);
+
+  // A lazily mounted WebView that never reports boot must not hold the queue
+  // forever. After this window the command runs on the old path, where its own
+  // load guard explains the failure.
+  useEffect(() => {
+    if (!webViewMounted || webViewReady) return;
+    const timer = setTimeout(() => setWebViewReady(true), 4_000);
+    return () => clearTimeout(timer);
+  }, [webViewMounted, webViewReady]);
 
   // Reject whatever is in flight when the host goes away.
   useEffect(() => {
@@ -752,7 +772,9 @@ export function BrowserHost() {
   }, [clearGuardTimer, settle]);
 
   const handleLoadEnd = useCallback(() => {
-    // Safety net for pages where injectedJavaScript never ran.
+    // Safety net for pages where injectedJavaScript never ran. Readiness is
+    // signalled by the bridge's own boot ping below, not by this event: the
+    // ping is the only proof that commands can actually be injected.
     webViewRef.current?.injectJavaScript(
       "window.__mobileAgentBrowser || " + BRIDGE_SCRIPT,
     );
@@ -763,6 +785,9 @@ export function BrowserHost() {
       const message = parseBridgeMessage(event.nativeEvent.data);
       if (!message) return;
       if (message.type === "boot") {
+        // The bridge is installed and answering: the lazily mounted view can
+        // now take commands.
+        setWebViewReady(true);
         const waiters = [...bootWaitersRef.current];
         bootWaitersRef.current.clear();
         for (const waiter of waiters) waiter({ url: message.url, title: message.title });
@@ -796,7 +821,7 @@ export function BrowserHost() {
     );
   }, [stopActive]);
 
-  if (!active) return null;
+  if (!active || !webViewMounted) return null;
 
   return (
     <View

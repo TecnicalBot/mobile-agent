@@ -136,6 +136,7 @@ import {
   toolCardShowsText,
 } from "@/components/ui/tool-preview-cards";
 import { hasLegacyToolResource } from "@/modules/chat/tool-resource";
+import { toolTraceHasDetail } from "@/modules/chat/tool-trace-detail";
 import { parseToolSummary } from "@/modules/chat/tool-summary";
 import { buildAssistantParts } from "@/modules/chat/assistant-parts";
 import {
@@ -1897,7 +1898,10 @@ const ChatMessageContent = memo(function ChatMessageContent({
       return next;
     });
   };
-  const renderToolPart = (part: ToolAssistantPart) => {
+  const renderToolPart = (
+    part: ToolAssistantPart,
+    options?: { nested?: boolean },
+  ) => {
     const record = part.record;
     const key = record.id ?? part.key;
     return record.termux ? (
@@ -1911,6 +1915,7 @@ const ChatMessageContent = memo(function ChatMessageContent({
     ) : (
       <ToolTraceRow
         key={part.key}
+        nested={options?.nested}
         record={record}
         streaming={message.status === "streaming"}
         expanded={expandedToolRunIds.get(key)}
@@ -2160,7 +2165,7 @@ const ChatMessageContent = memo(function ChatMessageContent({
                           expanded={expandedToolRunIds.get(part.key) ?? false}
                           onExpandedChange={(open) => setTraceExpanded(part.key, open)}
                         >
-                          {part.parts.map(renderToolPart)}
+                          {part.parts.map((child) => renderToolPart(child, { nested: true }))}
                         </ToolTraceGroupRow>
                       );
                     }
@@ -2829,6 +2834,11 @@ const ToolTraceDetail = memo(function ToolTraceDetail({
       <CodeBlock className="text-muted-foreground dark:text-muted-foreground-dark" size="sm"><CodeBlockContent>{text}</CodeBlockContent></CodeBlock>
     </ScrollView>
   ) : null;
+  // A running record has no result yet: render nothing rather than a
+  // placeholder, and let its detail appear the moment it arrives.
+  if (!card && !(uri && isImage) && images.length === 0 && !record.diff && !hasResource && !textNode) {
+    return null;
+  }
   return (
     <View className="gap-sp-2">
       {card}
@@ -2838,9 +2848,7 @@ const ToolTraceDetail = memo(function ToolTraceDetail({
         <TraceDiffBlock diff={record.diff} />
       ) : hasResource ? (
         <TraceResourceContent key={record.id ?? record.createdAt} record={record} />
-      ) : textNode ?? (record.status === "running" && !record.error ? (
-        <Text className="font-sans text-xs text-muted-foreground dark:text-muted-foreground-dark">Waiting for output…</Text>
-      ) : null)}
+      ) : textNode}
     </View>
   );
 });
@@ -2883,6 +2891,8 @@ type ToolTraceRowProps = {
   expanded?: boolean;
   /** Elapsed time from the previous step, when known. */
   gapLabel?: string;
+  /** Rendered inside an expanded group row: no chevron, no second rail. */
+  nested?: boolean;
   onExpandedChange: (open: boolean) => void;
   onOpenConversation?: (conversationId: string) => void;
   record: ToolExecutionRecord;
@@ -2962,6 +2972,7 @@ function ToolTraceRow({
   expanded,
   onExpandedChange,
   gapLabel,
+  nested,
   onOpenConversation,
   record,
   streaming,
@@ -2977,30 +2988,49 @@ function ToolTraceRow({
         : record.status === "running"
           ? ("pending" as const)
           : undefined;
+  // A running call has no result yet, so it stays expandable: its detail
+  // streams in. Anything else must actually have something to reveal.
+  const expandable = record.status === "running" || toolTraceHasDetail(record);
+
+  const line = (
+    <TraceLine status={status}>
+      <TraceIcon>
+        {/* eslint-disable-next-line react-hooks/static-components -- stable module-level lucide icon, no internal hooks */}
+        <Icon color={theme.textSecondary} size={16} />
+      </TraceIcon>
+      <TraceTitle
+        className={status === "error" ? undefined : "text-muted-foreground dark:text-muted-foreground-dark"}
+      >
+        {toolTraceTitle(record, streaming)}
+      </TraceTitle>
+      {record.diffStat ? (
+        <TraceDescription className="font-mono">
+          {record.diffStat}
+        </TraceDescription>
+      ) : null}
+    </TraceLine>
+  );
+
+  if (!expandable) {
+    return <Trace>{line}</Trace>;
+  }
 
   return (
     <Trace>
       <TraceCollapsible onOpenChange={onExpandedChange} open={expanded ?? running}>
-        <TraceCollapsibleTrigger>
-          <TraceLine status={status}>
-            <TraceIcon>
-              {/* eslint-disable-next-line react-hooks/static-components -- stable module-level lucide icon, no internal hooks */}
-              <Icon color={theme.textSecondary} size={16} />
-            </TraceIcon>
-            <TraceTitle
-              className={status === "error" ? undefined : "text-muted-foreground dark:text-muted-foreground-dark"}
-            >
-              {toolTraceTitle(record, streaming)}
-            </TraceTitle>
-            {record.diffStat ? (
-              <TraceDescription className="font-mono">
-                {record.diffStat}
-              </TraceDescription>
-            ) : null}
-          </TraceLine>
+        <TraceCollapsibleTrigger
+          accessibilityHint={nested ? "Shows this tool's result" : undefined}
+          showChevron={!nested}
+        >
+          {line}
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent>
-          <View className="ml-sp-2 gap-sp-1.5 border-l border-border pl-sp-3 dark:border-border-dark">
+          <View
+            className={cn(
+              "ml-sp-2 gap-sp-1.5 pl-sp-3",
+              nested ? undefined : "border-l border-border dark:border-border-dark",
+            )}
+          >
             <ToolTraceDetail
               onOpenConversation={onOpenConversation}
               record={record}

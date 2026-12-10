@@ -531,6 +531,7 @@ export const TraceCollapsibleContent = forwardRef<
           contentHeightRef.current = next;
           setContentHeight(next);
         }}
+        style={styles.measured}
       >
         {children}
       </View>
@@ -540,4 +541,9 @@ export const TraceCollapsibleContent = forwardRef<
 
 const styles = StyleSheet.create({
   clip: { overflow: "hidden" },
+  // Yoga gives an auto-height child a computed height of 0 while the animated
+  // parent is still at 0, so the detail would measure itself as empty. Taking
+  // it out of flow (absolute, full width) lets it report its natural height,
+  // which is what the open animation needs.
+  measured: { left: 0, position: "absolute", right: 0, top: 0 },
 });

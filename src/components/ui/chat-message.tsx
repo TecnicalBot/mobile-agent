@@ -67,6 +67,7 @@ import Markdown, {
 import Animated, {
   cancelAnimation,
   Easing,
+  FadeInDown,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -1904,7 +1905,7 @@ const ChatMessageContent = memo(function ChatMessageContent({
   ) => {
     const record = part.record;
     const key = record.id ?? part.key;
-    return record.termux ? (
+    const row = record.termux ? (
       <TermuxRunCard
         key={part.key}
         command={record.termux.command}
@@ -1923,6 +1924,23 @@ const ChatMessageContent = memo(function ChatMessageContent({
         onOpenConversation={onOpenConversation}
         onExpandedChange={(open) => setTraceExpanded(key, open)}
       />
+    );
+    // A step that arrives mid-reply slides in; historical steps (and nested
+    // group children) appear without motion so scrolling never replays it.
+    if (options?.nested) {
+      return row;
+    }
+    return (
+      <Animated.View
+        key={part.key}
+        entering={
+          message.status === "streaming"
+            ? FadeInDown.duration(180)
+            : undefined
+        }
+      >
+        {row}
+      </Animated.View>
     );
   };
 
@@ -2995,8 +3013,12 @@ function ToolTraceRow({
   const line = (
     <TraceLine status={status}>
       <TraceIcon>
-        {/* eslint-disable-next-line react-hooks/static-components -- stable module-level lucide icon, no internal hooks */}
-        <Icon color={theme.textSecondary} size={16} />
+        {running ? (
+          <SpinningLoader color={theme.textSecondary} size={16} />
+        ) : (
+          /* eslint-disable-next-line react-hooks/static-components -- stable module-level lucide icon, no internal hooks */
+          <Icon color={theme.textSecondary} size={16} />
+        )}
       </TraceIcon>
       <TraceTitle
         className={status === "error" ? undefined : "text-muted-foreground dark:text-muted-foreground-dark"}

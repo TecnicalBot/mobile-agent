@@ -2,18 +2,26 @@ import { cva } from "class-variance-authority";
 import {
   createContext,
   forwardRef,
+  useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   type ComponentPropsWithoutRef,
   type ComponentRef,
   type ReactNode,
 } from "react";
-import { Pressable, Text, View } from "react-native";
+import {
+  type LayoutChangeEvent,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import Animated, {
   cancelAnimation,
   Easing,
-  FadeIn,
+  runOnJS,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -151,77 +159,122 @@ export type TraceTitleProps = ComponentPropsWithoutRef<typeof Text> & {
   className?: string;
 };
 
-/** One sentence on one line. It truncates and shimmers while the line runs. */
+/** One sentence on one line. It truncates and sweeps a highlight while it runs. */
 export const TraceTitle = forwardRef<
   ComponentRef<typeof Text>,
   TraceTitleProps
 >(({ children, className, ...props }, ref) => {
   const { status } = useContext(TraceLineContext);
-  const animated = status === "running";
+  const running = status === "running";
+  const reduceMotion = useReducedMotion();
+  const [width, setWidth] = useState(0);
+
+  const handleLayout = (event: LayoutChangeEvent) => {
+    const next = Math.round(event.nativeEvent.layout.width);
+    setWidth((current) => (current === next ? current : next));
+  };
 
   return (
-    <Text
-      ref={ref}
-      className={cn(
-        traceTitleVariants({ status: status ?? "none" }),
-        // Not `flex-1`: the title keeps its own width so the chevron sits
-        // right after it instead of being pushed to the far end of the row.
-        // It still shrinks (and truncates) when the title is long.
-        "min-w-0 flex-shrink",
-        className,
-      )}
-      numberOfLines={1}
-      {...props}
-    >
-      {animated ? <Shimmer>{children}</Shimmer> : children}
-    </Text>
+    <View className="relative min-w-0 flex-shrink" onLayout={running ? handleLayout : undefined}>
+      <Text
+        ref={ref}
+        className={cn(
+          traceTitleVariants({ status: status ?? "none" }),
+          // Not `flex-1`: the title keeps its own width so the chevron sits
+          // right after it instead of being pushed to the far end of the row.
+          // It still shrinks (and truncates) when the title is long.
+          "min-w-0 flex-shrink",
+          className,
+        )}
+        numberOfLines={1}
+        {...props}
+      >
+        {children}
+      </Text>
+      {running && !reduceMotion && width > 0 ? (
+        <ShimmerSweep width={width}>{children}</ShimmerSweep>
+      ) : null}
+    </View>
   );
 });
 
 TraceTitle.displayName = "TraceTitle";
 
+const SHIMMER_BAND = 64;
+const SHIMMER_DURATION = 1500;
+
 /**
- * Opacity pulse for a running row, matching the tool-run pulse pattern in the
- * chat message rows. Stops when the reader prefers reduced motion.
+ * A moving highlight, ChatGPT-style: a narrow window of the title painted in
+ * the foreground color slides across the muted base text. The copy sits in a
+ * clipped band and is translated back so it stays aligned with the base text.
  */
-function Shimmer({ children }: { children: ReactNode }) {
-  const reduceMotion = useReducedMotion();
-
-  return reduceMotion ? (
-    <>{children}</>
-  ) : (
-    <PulsingText>{children}</PulsingText>
-  );
-}
-
-const PulsingText = forwardRef<
-  ComponentRef<typeof Text>,
-  { children: ReactNode }
->(function PulsingTextImpl({ children }, ref) {
-  const pulse = useSharedValue(1);
+function ShimmerSweep({
+  children,
+  width,
+}: {
+  children: ReactNode;
+  width: number;
+}) {
+  const progress = useSharedValue(0);
 
   useEffect(() => {
-    pulse.value = withRepeat(
-      withTiming(0.55, { duration: 700, easing: Easing.inOut(Easing.ease) }),
+    progress.value = 0;
+    progress.value = withRepeat(
+      withTiming(1, {
+        duration: SHIMMER_DURATION,
+        easing: Easing.inOut(Easing.ease),
+      }),
       -1,
-      true,
+      false,
     );
 
     return () => {
-      cancelAnimation(pulse);
+      cancelAnimation(progress);
     };
-  }, [pulse]);
+  }, [progress]);
 
-  const pulseStyle = useAnimatedStyle(() => ({
-    opacity: pulse.value,
+  const travel = width + SHIMMER_BAND * 2;
+  // Start off the left edge, sweep past the right edge, then repeat.
+  const windowStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: -SHIMMER_BAND + travel * progress.value }],
+  }));
+  const copyStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: SHIMMER_BAND - travel * progress.value }],
   }));
 
   return (
-    <Animated.Text ref={ref} style={pulseStyle}>
-      {children}
-    </Animated.Text>
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        {
+          bottom: 0,
+          left: 0,
+          overflow: "hidden",
+          position: "absolute",
+          top: 0,
+          width: SHIMMER_BAND,
+        },
+        windowStyle,
+      ]}
+    >
+      <Animated.View
+        style={[
+          { left: 0, position: "absolute", top: 0, width },
+          copyStyle,
+        ]}
+      >
+        <Text
+          accessibilityElementsHidden
+          aria-hidden
+          className={cn(traceTitleVariants({ status: "none" }), "min-w-0 flex-shrink")}
+          numberOfLines={1}
+        >
+          {children}
+        </Text>
+      </Animated.View>
+    </Animated.View>
   );
-});
+}
 
 export type TraceDescriptionProps = ComponentPropsWithoutRef<
   typeof Text
@@ -376,31 +429,115 @@ export const TraceCollapsibleContent = forwardRef<
 ) {
   const { expanded } = useContext(TraceOpenContext);
   const reduceMotion = useReducedMotion();
+  const [rendered, setRendered] = useState(expanded);
+  const [contentHeight, setContentHeight] = useState(0);
+  const renderedRef = useRef(expanded);
+  const contentHeightRef = useRef(0);
+  // True between pressing open and the first measurement, so that transition
+  // is animated while later growth (streamed text) resizes instantly.
+  const openingRef = useRef(false);
+  const height = useSharedValue(0);
+  const fade = useSharedValue(expanded ? 1 : 0);
+  const measuredStyle = useAnimatedStyle(() => ({ height: height.value }));
+  const fadeStyle = useAnimatedStyle(() => ({ opacity: fade.value }));
 
-  if (!expanded) {
-    if (!keepMounted) {
-      return null;
+  const show = useCallback((next: boolean) => {
+    renderedRef.current = next;
+    setRendered(next);
+  }, []);
+
+  // Mount on open, animate the measured height, and unmount after collapsing.
+  useEffect(() => {
+    cancelAnimation(height);
+    cancelAnimation(fade);
+
+    if (expanded) {
+      openingRef.current = true;
+      show(true);
+      return;
     }
 
-    return (
-      <View
-        ref={ref}
-        style={{ display: "none" }}
-        {...props}
-      >
-        {children}
-      </View>
+    if (!renderedRef.current) {
+      return;
+    }
+
+    if (reduceMotion || contentHeightRef.current === 0) {
+      height.value = 0;
+      fade.value = 0;
+      show(false);
+      return;
+    }
+
+    fade.value = withTiming(0, { duration: 120 });
+    height.value = withTiming(
+      0,
+      { duration: 190, easing: Easing.inOut(Easing.quad) },
+      (finished) => {
+        if (!finished || keepMounted) {
+          return;
+        }
+        runOnJS(show)(false);
+      },
     );
+  }, [expanded, reduceMotion, keepMounted, height, fade, show]);
+
+  // Animate the first open; streamed growth jumps so text never lags behind.
+  useEffect(() => {
+    if (!expanded || contentHeight === 0) {
+      return;
+    }
+
+    if (openingRef.current) {
+      openingRef.current = false;
+      if (reduceMotion) {
+        height.value = contentHeight;
+        fade.value = 1;
+      } else {
+        height.value = withTiming(contentHeight, {
+          duration: 210,
+          easing: Easing.out(Easing.cubic),
+        });
+        fade.value = withTiming(1, { duration: 160 });
+      }
+      return;
+    }
+
+    height.value = contentHeight;
+  }, [contentHeight, expanded, reduceMotion, height, fade]);
+
+  if (!rendered) {
+    return null;
   }
+
+  const hidden = !expanded;
 
   return (
     <Animated.View
       ref={ref}
-      className={cn("gap-1.5", className)}
-      entering={reduceMotion ? undefined : FadeIn.duration(180)}
+      pointerEvents={expanded ? "auto" : "none"}
+      style={[measuredStyle, fadeStyle, styles.clip]}
       {...props}
     >
-      {children}
+      <View
+        accessibilityElementsHidden={hidden}
+        aria-hidden={hidden}
+        className={cn("gap-1.5", className)}
+        importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}
+        onLayout={(event) => {
+          const next = Math.round(event.nativeEvent.layout.height);
+          if (next === contentHeightRef.current) {
+            return;
+          }
+          contentHeightRef.current = next;
+          setContentHeight(next);
+        }}
+      >
+        {children}
+      </View>
     </Animated.View>
   );
+});
+
+const styles = StyleSheet.create({
+  clip: { overflow: "hidden" },
 });

@@ -1,12 +1,13 @@
 import { FlashList, useRecyclingState } from "@shopify/flash-list";
 import { Image } from "expo-image";
-import { ImageOff, Play } from "lucide-react-native";
+import { Check, ImageOff, Play } from "lucide-react-native";
 import { Pressable, Text, View } from "react-native";
 import type { ReactNode } from "react";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 
 import type { LibraryFile } from "@/modules/files/library-catalog";
 import { isVideoWorkspaceFile } from "@/core/services/workspace-file-service";
+import { cn } from "@/core/utils";
 import { useTheme } from "@/hooks/use-theme";
 import { useWorkspaceThumbnail } from "@/hooks/use-workspace-thumbnail";
 import { useWorkspaceVideoThumbnail } from "@/hooks/use-workspace-video-thumbnail";
@@ -16,6 +17,10 @@ const FALLBACK_BLURHASH = "LEHV6nWB2yk8pyo0adR*.7kCMdnj";
 type GalleryProps = {
   files: LibraryFile[];
   onOpen: (file: LibraryFile) => void;
+  onToggleSelection: (file: LibraryFile) => void;
+  onLongPress: (file: LibraryFile) => void;
+  selectionMode: boolean;
+  selectedIds: ReadonlySet<string>;
 };
 
 export function LibraryImageGrid(props: GalleryProps) {
@@ -25,6 +30,7 @@ export function LibraryImageGrid(props: GalleryProps) {
       masonry
       numColumns={2}
       drawDistance={300}
+      extraData={{ selectionMode: props.selectionMode, selectedIds: props.selectedIds }}
       keyExtractor={(file) => file.id}
       contentContainerStyle={{ paddingBottom: 16 }}
       renderItem={({ item, index }) => <ImageTile file={item} index={index} gallery={props} />}
@@ -127,12 +133,29 @@ function TileFrame({
   file: LibraryFile;
   gallery: GalleryProps;
 }) {
+  const theme = useTheme();
+  const selected = gallery.selectedIds.has(file.id);
+
   return (
     <View style={{ paddingHorizontal: 5, paddingBottom: 14 }}>
       <Pressable
-        accessibilityLabel={`Preview ${file.displayName}`}
-        accessibilityRole="button"
-        onPress={() => gallery.onOpen(file)}
+        accessibilityLabel={
+          gallery.selectionMode
+            ? `${selected ? "Deselect" : "Select"} ${file.displayName}`
+            : `Preview ${file.displayName}`
+        }
+        accessibilityRole={gallery.selectionMode ? "checkbox" : "button"}
+        accessibilityState={
+          gallery.selectionMode ? { checked: selected } : undefined
+        }
+        onLongPress={() => gallery.onLongPress(file)}
+        onPress={() => {
+          if (gallery.selectionMode) {
+            gallery.onToggleSelection(file);
+          } else {
+            gallery.onOpen(file);
+          }
+        }}
         className="overflow-hidden rounded-2xl bg-secondary dark:bg-secondary-dark"
         style={({ pressed }) => ({ opacity: pressed ? 0.8 : 1 })}
       >
@@ -156,6 +179,25 @@ function TileFrame({
         >
           {file.displayName}
         </Text>
+        {selected ? (
+          <View
+            pointerEvents="none"
+            className="absolute inset-0 rounded-2xl border-2 border-foreground dark:border-foreground-dark"
+          />
+        ) : null}
+        {gallery.selectionMode ? (
+          <View
+            pointerEvents="none"
+            className={cn(
+              "absolute right-2 top-2 h-6 w-6 items-center justify-center rounded-full border",
+              selected
+                ? "border-foreground bg-foreground dark:border-foreground-dark dark:bg-foreground-dark"
+                : "border-white bg-black/35",
+            )}
+          >
+            {selected ? <Check color={theme.background} size={14} /> : null}
+          </View>
+        ) : null}
       </Pressable>
     </View>
   );

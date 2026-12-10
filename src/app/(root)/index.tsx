@@ -20,7 +20,9 @@ import {
   FolderOpen,
   Image as ImageIcon,
   Info,
+  Maximize2,
   Mic,
+  Minimize2,
   Paperclip,
   Plus,
   Server,
@@ -44,6 +46,7 @@ import {
 import {
   ActivityIndicator,
   Alert,
+  BackHandler,
   FlatList,
   Platform,
   Pressable,
@@ -65,6 +68,7 @@ import Animated, {
   LinearTransition,
   useAnimatedStyle,
   useDerivedValue,
+  useSharedValue,
   withTiming,
 } from "react-native-reanimated";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
@@ -190,6 +194,7 @@ import {
 } from "@/modules/runtime/tool-label";
 import { appendQuote, formatQuotedText } from "@/modules/chat/quote-text";
 import { continueComposerList } from "@/modules/chat/composer-lists";
+import { splitComposerLinks } from "@/modules/chat/composer-links";
 import {
   COMPOSER_HORIZONTAL_PADDING,
   COMPOSER_VERTICAL_PADDING,
@@ -359,6 +364,13 @@ export default function Screen() {
   const visibleError = error?.trim() ?? "";
   const [infoDrawerOpen, setInfoDrawerOpen] = useState(false);
   const [contextDrawerOpen, setContextDrawerOpen] = useState(false);
+  const [composerExpanded, setComposerExpanded] = useState(false);
+  const collapseComposer = useCallback(() => {
+    setComposerExpanded(false);
+  }, []);
+  const expandComposer = useCallback(() => {
+    setComposerExpanded(true);
+  }, []);
   const {
     activeModels,
     activeProviderAccountIds,
@@ -457,6 +469,25 @@ export default function Screen() {
     selectConversation,
     setConversationAgent,
   } = useChat();
+
+  useEffect(() => {
+    setComposerExpanded(false);
+  }, [currentConversation?.id]);
+
+  useEffect(() => {
+    if (!composerExpanded) return;
+
+    const subscription = BackHandler.addEventListener(
+      "hardwareBackPress",
+      () => {
+        setComposerExpanded(false);
+        return true;
+      },
+    );
+
+    return () => subscription.remove();
+  }, [composerExpanded]);
+
   // Load older history only once the user reaches the top of the loaded
   // window; mounting at the end must not backfill the whole transcript.
   const handleMessageScroll = useCallback(
@@ -801,6 +832,20 @@ export default function Screen() {
     },
     [editAndResendMessage, editingMessageId],
   );
+  const handleComposerSend = useCallback(
+    async (input: Parameters<typeof sendMessage>[0]) => {
+      setComposerExpanded(false);
+      await sendMessage(input);
+    },
+    [sendMessage],
+  );
+  const handleComposerEditSend = useCallback(
+    async (content: string) => {
+      setComposerExpanded(false);
+      await handleEditSend(content);
+    },
+    [handleEditSend],
+  );
   const handleOpenSettings = useCallback(() => {
     router.push("/settings");
   }, [router]);
@@ -886,46 +931,48 @@ export default function Screen() {
           }
           includeBottomTabInset={false}
         >
-          <View className="flex-row items-center justify-between gap-sp-3">
-            <View className="flex flex-row">
-              <SidebarTrigger accessibilityLabel="Open sidebar" />
-              <Button
-                accessibilityLabel="New chat"
-                onPress={() => {
-                  createConversation().catch(console.error);
-                }}
-                size="icon"
-                variant="ghost"
-                className="size-10"
-              >
-                <Edit color={theme.text} size={22} />
-              </Button>
-            </View>
-            <View className="flex-row items-center">
-              {currentConversation ? (
+          {!composerExpanded ? (
+            <View className="flex-row items-center justify-between gap-sp-3">
+              <View className="flex flex-row">
+                <SidebarTrigger accessibilityLabel="Open sidebar" />
                 <Button
-                  accessibilityLabel="Chat media and files"
+                  accessibilityLabel="New chat"
                   onPress={() => {
-                    setMediaDrawerOpen(true);
+                    createConversation().catch(console.error);
+                  }}
+                  size="icon"
+                  variant="ghost"
+                  className="size-10"
+                >
+                  <Edit color={theme.text} size={22} />
+                </Button>
+              </View>
+              <View className="flex-row items-center">
+                {currentConversation ? (
+                  <Button
+                    accessibilityLabel="Chat media and files"
+                    onPress={() => {
+                      setMediaDrawerOpen(true);
+                    }}
+                    size="icon"
+                    variant="ghost"
+                  >
+                    <FolderOpen color={theme.text} size={20} />
+                  </Button>
+                ) : null}
+                <Button
+                  accessibilityLabel="Chat info"
+                  onPress={() => {
+                    setInfoDrawerOpen(true);
                   }}
                   size="icon"
                   variant="ghost"
                 >
-                  <FolderOpen color={theme.text} size={20} />
+                  <Info color={theme.text} size={20} />
                 </Button>
-              ) : null}
-              <Button
-                accessibilityLabel="Chat info"
-                onPress={() => {
-                setInfoDrawerOpen(true);
-              }}
-              size="icon"
-              variant="ghost"
-            >
-              <Info color={theme.text} size={20} />
-            </Button>
+              </View>
             </View>
-          </View>
+          ) : null}
 
           <View className="relative flex-1">
             <MessageScrollerProvider
@@ -1033,18 +1080,21 @@ export default function Screen() {
                 currentModelRef={currentModel?.ref ?? null}
                 editDraft={editDraft}
                 editNonce={editNonce}
+                expanded={composerExpanded}
                 insertDraft={insertDraft}
                 insertNonce={insertNonce}
                 importFiles={importFiles}
                 loading={currentConversationBusy}
                 pendingInputs={currentPendingInputs}
                 onCancelPendingInput={cancelPendingInput}
-                onEditSend={handleEditSend}
+                onEditSend={handleComposerEditSend}
+                onExpand={expandComposer}
                 onCreateConversation={createConversation}
                 onOpenSettings={handleOpenSettings}
                 currentExternalFolderSession={currentExternalFolderSession}
-                onSend={sendMessage}
+                onSend={handleComposerSend}
                 onStop={stopSending}
+                onCollapse={collapseComposer}
                 pickConversationFolder={pickConversationFolder}
                 clearConversationFolder={clearConversationFolder}
                 clearWorkspaceFiles={clearWorkspaceFiles}
@@ -1083,34 +1133,36 @@ export default function Screen() {
                 onOpenContext={handleOpenContext}
               />
             </MessageScrollerProvider>
-            <View
-              pointerEvents="none"
-              style={{
-                position: "absolute",
-                left: 0,
-                right: 0,
-                top: 0,
-                height: 24,
-              }}
-            >
-              <Svg height={24} width="100%">
-                <Defs>
-                  <LinearGradient id="fadeTop" x1="0" y1="0" x2="0" y2="1">
-                    <Stop
-                      offset="0"
-                      stopColor={theme.background}
-                      stopOpacity={1}
-                    />
-                    <Stop
-                      offset="1"
-                      stopColor={theme.background}
-                      stopOpacity={0}
-                    />
-                  </LinearGradient>
-                </Defs>
-                <Rect width="100%" height={24} fill="url(#fadeTop)" />
-              </Svg>
-            </View>
+            {!composerExpanded ? (
+              <View
+                pointerEvents="none"
+                style={{
+                  position: "absolute",
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  height: 24,
+                }}
+              >
+                <Svg height={24} width="100%">
+                  <Defs>
+                    <LinearGradient id="fadeTop" x1="0" y1="0" x2="0" y2="1">
+                      <Stop
+                        offset="0"
+                        stopColor={theme.background}
+                        stopOpacity={1}
+                      />
+                      <Stop
+                        offset="1"
+                        stopColor={theme.background}
+                        stopOpacity={0}
+                      />
+                    </LinearGradient>
+                  </Defs>
+                  <Rect width="100%" height={24} fill="url(#fadeTop)" />
+                </Svg>
+              </View>
+            ) : null}
           </View>
 
           <Drawer dismissible={false} open={pendingToolApproval !== null}>
@@ -1868,14 +1920,17 @@ const ChatInput = memo(function ChatInput({
   currentModelRef,
   editDraft,
   editNonce,
+  expanded,
   importFiles,
   insertDraft,
   insertNonce,
   loading,
   mcpServers,
   onCancelPendingInput,
+  onCollapse,
   onCreateConversation,
   onEditSend,
+  onExpand,
   onOpenMcpSettings,
   onOpenSettings,
   onSend,
@@ -1930,6 +1985,7 @@ const ChatInput = memo(function ChatInput({
   currentModelRef: ModelRef | null;
   editDraft: string | null;
   editNonce: number;
+  expanded: boolean;
   /** Full text dropped into the composer by an external trigger (e.g. a starter prompt). */
   insertDraft: string | null;
   insertNonce: number;
@@ -1943,8 +1999,10 @@ const ChatInput = memo(function ChatInput({
   /** Prompts awaiting delivery in this conversation (steer/queue inbox). */
   pendingInputs: PendingInput[];
   onCancelPendingInput: (pendingInputId: string) => Promise<void>;
+  onCollapse: () => void;
   onCreateConversation: () => Promise<void>;
   onEditSend: (content: string) => Promise<void>;
+  onExpand: () => void;
   onOpenMcpSettings: () => void;
   onOpenSettings: () => void;
   onSend: (input: {
@@ -2036,6 +2094,17 @@ const ChatInput = memo(function ChatInput({
   // `onContentSizeChange` when a controlled TextInput mounts, not when its
   // value is set programmatically, so a remount is what re-measures the height.
   const [composerKey, setComposerKey] = useState(0);
+  const composerLinkScrollY = useSharedValue(0);
+  const composerLinkStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: -composerLinkScrollY.value }],
+  }));
+  const composerLinkSegments = useMemo(
+    () => splitComposerLinks(prompt),
+    [prompt],
+  );
+  const composerHasLinks =
+    prompt.length > 0 && composerLinkSegments.some((segment) => segment.isLink);
+  const composerTextColor = composerHasLinks ? "transparent" : theme.text;
 
   const applyComposerContentHeight = useCallback((height: number) => {
     const next = Math.max(0, Math.ceil(height));
@@ -3432,8 +3501,37 @@ const ChatInput = memo(function ChatInput({
         ) : null;
 
   return (
-    <View className="relative">
-      <View className="gap-sp-2">
+    <View
+      className={cn(
+        "relative",
+        expanded &&
+          "absolute inset-0 z-10 bg-background dark:bg-background-dark",
+      )}
+    >
+      {expanded ? (
+        <View className="flex-row items-center justify-between pb-sp-2">
+          <Button
+            accessibilityLabel="Collapse composer"
+            onPress={onCollapse}
+            size="icon-xs"
+            variant="ghost"
+          >
+            <Minimize2 color={theme.text} size={20} />
+          </Button>
+          <Button
+            accessibilityLabel="New chat"
+            onPress={() => {
+              onCollapse();
+              onCreateConversation().catch(console.error);
+            }}
+            size="icon-xs"
+            variant="ghost"
+          >
+            <Edit color={theme.text} size={20} />
+          </Button>
+        </View>
+      ) : null}
+      <View className={cn("gap-sp-2", expanded && "flex-1")}>
         {activeFolderLabel ? (
           <View className="self-start rounded-full border border-border bg-card px-sp-3 py-2 dark:border-border-dark dark:bg-card-dark">
             <View className="flex-row items-center gap-sp-2">
@@ -3612,7 +3710,10 @@ const ChatInput = memo(function ChatInput({
           </Svg>
         </View>
         <View
-          className="relative rounded-3xl bg-white dark:bg-card-dark"
+          className={cn(
+            "relative rounded-3xl bg-white dark:bg-card-dark",
+            expanded && "flex-1",
+          )}
           style={{
             shadowColor: "#000000",
             shadowOffset: { width: 0, height: 1 },
@@ -3621,14 +3722,19 @@ const ChatInput = memo(function ChatInput({
             elevation: 1,
           }}
         >
-          <View className="overflow-hidden rounded-3xl">
+          <View
+            className={cn(
+              "overflow-hidden rounded-3xl",
+              expanded && "flex-1",
+            )}
+          >
           <Animated.View
             key={voiceActive ? "voice" : "text"}
             entering={FadeIn.duration(180)}
             exiting={FadeOut.duration(120)}
             // Animate voice/text switches only. Animating every input height
             // update fights native text measurement and resizes the list again.
-            style={{ width: "100%" }}
+            style={{ width: "100%", ...(expanded ? { flex: 1 } : null) }}
           >
             {voiceActive ? (
               <VoiceInputBar
@@ -3666,67 +3772,115 @@ const ChatInput = memo(function ChatInput({
                     </Pressable>
                   </View>
                 ) : null}
-                <TextInputWrapper
-                  style={{ height: composerInputHeight, width: "100%" }}
-                  onLayout={(event) => {
-                    const width = Math.round(event.nativeEvent.layout.width);
-                    setComposerWidth((current) =>
-                      current === width ? current : width,
-                    );
-                  }}
-                  onPaste={(payload) => {
-                    if (payload.type === "text") {
-                      scheduleComposerMeasure();
-                    }
-                    handlePaste(payload).catch(console.error);
-                  }}
+                <View
+                  className="relative"
+                  style={
+                    expanded
+                      ? { flex: 1, width: "100%" }
+                      : { height: composerInputHeight, width: "100%" }
+                  }
                 >
-                  <Textarea
-                    key={composerKey}
-                    ref={composerRef}
-                    className="min-h-0 rounded-full border-0 bg-transparent text-base dark:bg-transparent"
-                    onChangeText={handlePromptChange}
-                    onFocus={() => setComposerActionsOpen(false)}
-                    onContentSizeChange={(event) => {
-                      // While a paste measurement is in flight (or after it has
-                      // already measured this exact draft) the fixed-height
-                      // field can still report the pre-edit layout. Ignore that
-                      // stale value so it cannot shrink the composer again.
-                      if (composerMeasurePendingRef.current) {
-                        return;
-                      }
-
-                      const authoritative =
-                        composerAuthoritativeRef.current;
-                      if (
-                        authoritative &&
-                        authoritative.text === promptRef.current &&
-                        authoritative.width === composerWidth
-                      ) {
-                        return;
-                      }
-
-                      applyComposerContentHeight(
-                        event.nativeEvent.contentSize.height,
+                  {composerHasLinks ? (
+                    <View
+                      pointerEvents="none"
+                      className="absolute inset-0 overflow-hidden"
+                    >
+                      <Animated.Text
+                        className="font-sans"
+                        style={[
+                          {
+                            paddingHorizontal: COMPOSER_HORIZONTAL_PADDING,
+                            paddingVertical: COMPOSER_VERTICAL_PADDING,
+                            ...CHAT_TEXT_STYLE,
+                          },
+                          composerLinkStyle,
+                        ]}
+                      >
+                        {composerLinkSegments.map((segment, index) => (
+                          <Text
+                            key={`${index}:${segment.isLink ? "link" : "text"}`}
+                            style={{
+                              color: segment.isLink
+                                ? theme.syntaxFunction
+                                : theme.text,
+                              textDecorationLine: segment.isLink
+                                ? "underline"
+                                : "none",
+                            }}
+                          >
+                            {segment.text}
+                          </Text>
+                        ))}
+                      </Animated.Text>
+                    </View>
+                  ) : null}
+                  <TextInputWrapper
+                    style={{ height: "100%", width: "100%" }}
+                    onLayout={(event) => {
+                      const width = Math.round(event.nativeEvent.layout.width);
+                      setComposerWidth((current) =>
+                        current === width ? current : width,
                       );
                     }}
-                    placeholder={
-                      loading && editDraft === null
-                        ? "You can still send messages."
-                        : "Type a message..."
-                    }
-                    returnKeyType="default"
-                    scrollEnabled={composerScrollEnabled}
-                    submitBehavior="newline"
-                    style={{
-                      height: composerInputHeight,
-                      paddingHorizontal: COMPOSER_HORIZONTAL_PADDING,
-                      paddingVertical: COMPOSER_VERTICAL_PADDING,
-                      ...CHAT_TEXT_STYLE,
+                    onPaste={(payload) => {
+                      if (payload.type === "text") {
+                        scheduleComposerMeasure();
+                      }
+                      handlePaste(payload).catch(console.error);
                     }}
-                    value={prompt}
-                  />
-                </TextInputWrapper>
+                  >
+                    <Textarea
+                      key={composerKey}
+                      ref={composerRef}
+                      className="min-h-0 rounded-full border-0 bg-transparent text-base dark:bg-transparent"
+                      onChangeText={handlePromptChange}
+                      onFocus={() => setComposerActionsOpen(false)}
+                      onScroll={(event) => {
+                        composerLinkScrollY.value =
+                          event.nativeEvent.contentOffset.y;
+                      }}
+                      onContentSizeChange={(event) => {
+                        // While a paste measurement is in flight (or after it has
+                        // already measured this exact draft) the fixed-height
+                        // field can still report the pre-edit layout. Ignore that
+                        // stale value so it cannot shrink the composer again.
+                        if (composerMeasurePendingRef.current) {
+                          return;
+                        }
+
+                        const authoritative =
+                          composerAuthoritativeRef.current;
+                        if (
+                          authoritative &&
+                          authoritative.text === promptRef.current &&
+                          authoritative.width === composerWidth
+                        ) {
+                          return;
+                        }
+
+                        applyComposerContentHeight(
+                          event.nativeEvent.contentSize.height,
+                        );
+                      }}
+                      placeholder={
+                        loading && editDraft === null
+                          ? "You can still send messages."
+                          : "Type a message..."
+                      }
+                      returnKeyType="default"
+                      scrollEnabled={expanded || composerScrollEnabled}
+                      submitBehavior="newline"
+                      style={{
+                        height: "100%",
+                        paddingHorizontal: COMPOSER_HORIZONTAL_PADDING,
+                        paddingVertical: COMPOSER_VERTICAL_PADDING,
+                        color: composerTextColor,
+                        ...CHAT_TEXT_STYLE,
+                      }}
+                      value={prompt}
+                    />
+                  </TextInputWrapper>
+                </View>
                 {composerMeasureRequest ? (
                   <Textarea
                     key={composerMeasureRequest.id}
@@ -3826,6 +3980,23 @@ const ChatInput = memo(function ChatInput({
                   </Pressable>
 
                   <View className="flex-1" />
+                  {!expanded ? (
+                    <Pressable
+                      accessibilityLabel="Expand composer"
+                      accessibilityRole="button"
+                      className="h-9 w-9 items-center justify-center rounded-full"
+                      hitSlop={8}
+                      onPress={() => {
+                        setComposerActionsOpen(false);
+                        onExpand();
+                      }}
+                      style={({ pressed }) =>
+                        pressed ? { opacity: 0.82 } : null
+                      }
+                    >
+                      <Maximize2 color={theme.textSecondary} size={18} />
+                    </Pressable>
+                  ) : null}
                   {/* Mid-run sends always steer — no delivery-mode toggle
                       lives in this row. */}
                   {/* Voice stays available while a run is active so a steer
@@ -3890,7 +4061,7 @@ const ChatInput = memo(function ChatInput({
           </View>
         </View>
 
-        <ComposerTip />
+        {expanded ? null : <ComposerTip />}
       </View>
 
       <FilePreviewDialog

@@ -4,12 +4,22 @@ import * as IntentLauncher from "expo-intent-launcher";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import {
+  Check,
   ChevronLeft,
   File as FileIcon,
   Download,
   Trash2,
+  X,
 } from "lucide-react-native";
-import { useCallback, useMemo, useRef, useState, Fragment, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  Fragment,
+  type ReactNode,
+} from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -60,6 +70,12 @@ import {
   type LibraryCategory,
   type LibraryFile,
 } from "@/modules/files/library-catalog";
+import {
+  deletableLibraryFiles,
+  pruneSelectedIds,
+  selectAllSelectedIds,
+  toggleSelectedId,
+} from "@/modules/files/library-selection";
 
 const CATEGORIES: { id: LibraryCategory; label: string }[] = [
   { id: "all", label: "All" },
@@ -94,6 +110,11 @@ export default function LibraryScreen() {
     null,
   );
   const [videoPreview, setVideoPreview] = useState<VideoPlayerTarget | null>(
+    null,
+  );
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkAction, setBulkAction] = useState<"download" | "delete" | null>(
     null,
   );
 
@@ -134,6 +155,57 @@ export default function LibraryScreen() {
   const filteredFiles = useMemo(() => filterLibraryFiles(catalog, {
     query, category, showIntermediate: true,
   }), [catalog, category, query]);
+
+  const selectedFiles = useMemo(
+    () =>
+      selectionMode
+        ? filteredFiles.filter((file) => selectedIds.has(file.id))
+        : [],
+    [filteredFiles, selectedIds, selectionMode],
+  );
+  const selectedCount = selectedFiles.length;
+  const allVisibleSelected =
+    filteredFiles.length > 0 &&
+    filteredFiles.every((file) => selectedIds.has(file.id));
+
+  useEffect(() => {
+    if (!selectionMode) return;
+
+    const visibleIds: string[] = [];
+    for (const file of filteredFiles) visibleIds.push(file.id);
+    setSelectedIds((current) => {
+      const next = pruneSelectedIds(current, visibleIds);
+      return next === current ? current : new Set(next);
+    });
+  }, [filteredFiles, selectionMode]);
+
+  const enterSelection = (file?: LibraryFile) => {
+    setSelectionMode(true);
+    if (!file) return;
+
+    setSelectedIds((current) => {
+      if (current.has(file.id)) return current;
+      const next = new Set(current);
+      next.add(file.id);
+      return next;
+    });
+  };
+
+  const exitSelection = () => {
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+    setBulkAction(null);
+  };
+
+  const toggleFileSelection = (file: LibraryFile) => {
+    setSelectedIds((current) => toggleSelectedId(current, file.id));
+  };
+
+  const toggleSelectAll = () => {
+    const ids: string[] = [];
+    for (const file of filteredFiles) ids.push(file.id);
+    setSelectedIds((current) => selectAllSelectedIds(current, ids));
+  };
 
   const handleOpenFile = async (workspaceFile: LibraryFile) => {
     setOpeningFileId(workspaceFile.id);
@@ -258,14 +330,126 @@ export default function LibraryScreen() {
     );
   };
 
+  const handleBulkDownload = async () => {
+    if (!selectedFiles.length || bulkAction) {
+      return;
+    }
+
+    setBulkAction("download");
+    let failed = 0;
+    let cancelled = false;
+
+    for (const file of selectedFiles) {
+      try {
+        const mimeType = file.mimeType || "application/octet-stream";
+        await downloadFile(file.uri, file.displayName, mimeType);
+      } catch (error) {
+        if (error instanceof Error && /cancel/i.test(error.message)) {
+          cancelled = true;
+          break;
+        }
+        failed += 1;
+      }
+    }
+
+    setBulkAction(null);
+    if (cancelled) return;
+
+    if (failed > 0) {
+      Alert.alert(
+        "Download incomplete",
+        `${selectedFiles.length - failed} of ${selectedFiles.length} files were saved to Downloads.`,
+      );
+      return;
+    }
+
+    Alert.alert(
+      "Downloaded",
+      `${selectedFiles.length} file${selectedFiles.length === 1 ? "" : "s"} saved to Downloads.`,
+    );
+  };
+
+  const handleBulkDelete = () => {
+    if (bulkAction) {
+      return;
+    }
+
+    const files = deletableLibraryFiles(selectedFiles);
+    if (files.length === 0) {
+      Alert.alert(
+        "Nothing to delete",
+        "Generated images are kept in the library and cannot be deleted.",
+      );
+      return;
+    }
+
+    const skipped = selectedFiles.length - files.length;
+    Alert.alert(
+      `Delete ${files.length} file${files.length === 1 ? "" : "s"}?`,
+      `${files.length === 1 ? "It" : "They"} will be permanently deleted from every chat that uses ${files.length === 1 ? "it" : "them"}.${
+        skipped > 0
+          ? ` ${skipped} generated image${skipped === 1 ? "" : "s"} will be kept.`
+          : ""
+      }`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: () => {
+            setBulkAction("delete");
+            void (async () => {
+              let failed = 0;
+
+              for (const file of files) {
+                try {
+                  await deleteWorkspaceFile(file.id);
+                } catch {
+                  failed += 1;
+                }
+              }
+
+              setBulkAction(null);
+              exitSelection();
+              await reload();
+
+              if (failed > 0) {
+                Alert.alert(
+                  "Delete incomplete",
+                  `${failed} file${failed === 1 ? "" : "s"} could not be deleted.`,
+                );
+              }
+            })();
+          },
+        },
+      ],
+    );
+  };
+
   const renderLibraryFile = (file: LibraryFile) => (
     <LibraryFileRow
       file={file}
       opening={openingFileId === file.id}
       downloading={downloadingFileId === file.id}
       deleting={deletingFileId === file.id}
+      selected={selectedIds.has(file.id)}
+      selectionMode={selectionMode}
       onOpen={() => {
+        if (selectionMode) {
+          toggleFileSelection(file);
+          return;
+        }
         handleOpenFile(file).catch(console.error);
+      }}
+      onLongPress={() => {
+        if (selectionMode) {
+          toggleFileSelection(file);
+        } else {
+          enterSelection(file);
+        }
+      }}
+      onToggleSelection={() => {
+        toggleFileSelection(file);
       }}
       onDownload={() => {
         handleDownloadFile(file).catch(console.error);
@@ -286,23 +470,53 @@ export default function LibraryScreen() {
       contentClassName="gap-sp-3 py-sp-4"
       includeBottomTabInset={false}
     >
-      <View className="flex-row items-center gap-sp-2">
-        <Button
-          leftIcon={<ChevronLeft color={theme.text} size={16} />}
-          onPress={() => {
-            if (router.canGoBack()) {
-              router.back();
-            } else {
-              router.dismissTo("/");
-            }
-          }}
-          size="icon-xs"
-          variant="ghost"
-        />
-        <Text numberOfLines={1} className="min-w-0 flex-1 font-sans text-xl font-semibold text-foreground dark:text-foreground-dark">
-          Library
-        </Text>
-      </View>
+      {selectionMode ? (
+        <View className="flex-row items-center gap-sp-2">
+          <Button
+            accessibilityLabel="Exit selection"
+            leftIcon={<X color={theme.text} size={16} />}
+            onPress={exitSelection}
+            size="icon-xs"
+            variant="ghost"
+          />
+          <Text numberOfLines={1} className="min-w-0 flex-1 font-sans text-xl font-semibold text-foreground dark:text-foreground-dark">
+            {selectedCount} {selectedCount === 1 ? "item" : "items"}
+          </Text>
+          <Button onPress={toggleSelectAll} size="xs" variant="ghost">
+            {allVisibleSelected ? "Clear" : "Select all"}
+          </Button>
+        </View>
+      ) : (
+        <View className="flex-row items-center gap-sp-2">
+          <Button
+            leftIcon={<ChevronLeft color={theme.text} size={16} />}
+            onPress={() => {
+              if (router.canGoBack()) {
+                router.back();
+              } else {
+                router.dismissTo("/");
+              }
+            }}
+            size="icon-xs"
+            variant="ghost"
+          />
+          <Text numberOfLines={1} className="min-w-0 flex-1 font-sans text-xl font-semibold text-foreground dark:text-foreground-dark">
+            Library
+          </Text>
+          {!loading && filteredFiles.length > 0 ? (
+            <Button
+              accessibilityLabel="Select files"
+              onPress={() => {
+                enterSelection();
+              }}
+              size="xs"
+              variant="ghost"
+            >
+              Select
+            </Button>
+          ) : null}
+        </View>
+      )}
 
       <SearchBox
         accessibilityLabel="Search library"
@@ -366,7 +580,19 @@ export default function LibraryScreen() {
           <View className="min-h-0 flex-1 -mx-1">
             <LibraryImageGrid
               files={filteredFiles}
-              onOpen={(file) => { void handleOpenFile(file); }}
+              onOpen={(file) => {
+                void handleOpenFile(file);
+              }}
+              onToggleSelection={toggleFileSelection}
+              onLongPress={(file) => {
+                if (selectionMode) {
+                  toggleFileSelection(file);
+                } else {
+                  enterSelection(file);
+                }
+              }}
+              selectionMode={selectionMode}
+              selectedIds={selectedIds}
             />
           </View>
         ) : filteredFiles.length <= INLINE_FILE_LIST_LIMIT ? (
@@ -386,7 +612,13 @@ export default function LibraryScreen() {
             keyExtractor={(file) => file.id}
             drawDistance={200}
             keyboardShouldPersistTaps="handled"
-            extraData={{ openingFileId, downloadingFileId, deletingFileId }}
+            extraData={{
+              openingFileId,
+              downloadingFileId,
+              deletingFileId,
+              selectionMode,
+              selectedIds,
+            }}
             ItemSeparatorComponent={Separator}
             renderItem={({ item: file }) => renderLibraryFile(file)}
           />
@@ -399,6 +631,36 @@ export default function LibraryScreen() {
             : "No files in the workspace yet. Ask the agent to create files or upload one from the chat screen."}
         </Text>
       )}
+      {selectionMode ? (
+        <View className="flex-row items-center justify-end gap-sp-2">
+          <Button
+            accessibilityLabel="Download selected items"
+            disabled={selectedCount === 0 || bulkAction !== null}
+            leftIcon={<Download color={theme.text} size={14} />}
+            loading={bulkAction === "download"}
+            onPress={() => {
+              void handleBulkDownload();
+            }}
+            size="xs"
+            variant="secondary"
+          >
+            Download
+          </Button>
+          <Button
+            accessibilityLabel="Delete selected items"
+            disabled={selectedCount === 0 || bulkAction !== null}
+            leftIcon={<Trash2 color="#FFFFFF" size={14} />}
+            loading={bulkAction === "delete"}
+            onPress={handleBulkDelete}
+            size="xs"
+            variant="destructive"
+          >
+            {selectedCount === 0
+              ? "Delete"
+              : `${selectedCount} ${selectedCount === 1 ? "item" : "items"}`}
+          </Button>
+        </View>
+      ) : null}
       <FilePreviewDialog
         file={previewFile}
         onDismiss={() => setPreviewFile(null)}
@@ -419,23 +681,32 @@ function LibraryFileRow({
   deleting,
   file,
   onDelete,
+  onLongPress,
   onOpen,
   onDownload,
+  onToggleSelection,
   opening,
   downloading,
+  selected,
+  selectionMode,
 }: {
   deleting: boolean;
   file: LibraryFile;
   onDelete?: () => void;
+  onLongPress: () => void;
   onOpen: () => void;
   onDownload: () => void;
+  onToggleSelection: () => void;
   opening: boolean;
   downloading: boolean;
+  selected: boolean;
+  selectionMode: boolean;
 }) {
   const theme = useTheme();
   const isImage = file.mimeType?.startsWith("image/");
   const isVideo = isVideoWorkspaceFile(file);
   const uri = file.uri;
+  const highlighted = selectionMode && selected;
   const subtitle = [
     formatFileKindLabel(file),
     typeof file.size === "number" ? formatBytes(file.size) : null,
@@ -445,14 +716,29 @@ function LibraryFileRow({
     .join(" · ");
 
   return (
-    <View className="flex-row items-center gap-sp-3 px-sp-4 py-sp-3">
+    <View
+      className={cn(
+        "flex-row items-center gap-sp-3 px-sp-4 py-sp-3",
+        highlighted && "bg-secondary dark:bg-secondary-dark",
+      )}
+    >
       <Pressable
-        accessibilityHint="Opens the file"
-        accessibilityLabel={file.displayName}
-        accessibilityRole="button"
+        accessibilityHint={
+          selectionMode ? "Toggles selection" : "Opens the file"
+        }
+        accessibilityLabel={
+          selectionMode
+            ? `${selected ? "Deselect" : "Select"} ${file.displayName}`
+            : file.displayName
+        }
+        accessibilityRole={selectionMode ? "checkbox" : "button"}
+        accessibilityState={
+          selectionMode ? { checked: selected } : undefined
+        }
         className="min-w-0 flex-1 flex-row items-center gap-sp-3"
-        disabled={opening}
-        onPress={onOpen}
+        disabled={opening && !selectionMode}
+        onLongPress={onLongPress}
+        onPress={selectionMode ? onToggleSelection : onOpen}
         style={({ pressed }) => (pressed ? { opacity: 0.72 } : null)}
       >
         <View className="h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-card bg-secondary dark:bg-secondary-dark">
@@ -485,24 +771,39 @@ function LibraryFileRow({
             {subtitle}
           </Text>
         </View>
-        {opening ? (
+        {opening && !selectionMode ? (
           <ActivityIndicator color={theme.textSecondary} size="small" />
         ) : null}
       </Pressable>
-      <RowAction
-        accessibilityLabel={`Download ${file.displayName}`}
-        busy={downloading}
-        icon={<Download color={theme.textSecondary} size={18} />}
-        onPress={onDownload}
-      />
-      {onDelete ? (
-        <RowAction
-          accessibilityLabel={`Delete ${file.displayName}`}
-          busy={deleting}
-          icon={<Trash2 color={theme.destructive} size={18} />}
-          onPress={onDelete}
-        />
-      ) : null}
+      {selectionMode ? (
+        <View
+          className={cn(
+            "h-5 w-5 shrink-0 items-center justify-center rounded-full border",
+            selected
+              ? "border-foreground bg-foreground dark:border-foreground-dark dark:bg-foreground-dark"
+              : "border-border dark:border-border-dark",
+          )}
+        >
+          {selected ? <Check color={theme.background} size={12} /> : null}
+        </View>
+      ) : (
+        <>
+          <RowAction
+            accessibilityLabel={`Download ${file.displayName}`}
+            busy={downloading}
+            icon={<Download color={theme.textSecondary} size={18} />}
+            onPress={onDownload}
+          />
+          {onDelete ? (
+            <RowAction
+              accessibilityLabel={`Delete ${file.displayName}`}
+              busy={deleting}
+              icon={<Trash2 color={theme.destructive} size={18} />}
+              onPress={onDelete}
+            />
+          ) : null}
+        </>
+      )}
     </View>
   );
 }

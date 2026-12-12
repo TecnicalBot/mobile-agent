@@ -34,33 +34,11 @@ The application is distributed through GitHub Releases.
 
 ## Connect a host harness
 
-OpenCode runs directly. Antigravity, Claude, Codex, Gemini CLI, Qwen Code,
-Kimi Code, GitHub Copilot, Goose, Cursor, Kiro, and Mistral Vibe run as
-host-side ACP harnesses. On the computer that has one or more of those CLIs
-installed, start the bridge:
-
 ```bash
 npx mabridge
 ```
 
-`npx` fetches the bridge; no install step is required. With no flags it starts
-every installed harness on your LAN and prints a five-minute pairing QR. If
-OpenCode is installed, the bridge runs its own `opencode pair` flow and folds
-that one-time code into the same QR, so OpenCode needs no separate scan. In the
-app, open **Settings → Harnesses** and scan the QR. One scan configures every
-harness; the stable bridge token is created once and reused across restarts. A
-short **Pairing link** is printed under the QR for devices without a camera. The
-bridges keep running in the foreground until you press Ctrl+C.
-
-Use `npx mabridge --no-pair` to print the URLs and token instead, or
-`npx mabridge --remote` to expose the bridges through a Cloudflare HTTPS tunnel
-when your phone is not on the same network. A tunnel URL is public, but every
-request still requires the bridge token. See the
-[ACP bridge guide](tools/acp-bridge/README.md) for every harness, flags, manual
-setup, and security details. The
-[Antigravity](tools/antigravity-bridge/README.md) and
-[Claude](tools/claude-bridge/README.md) notes remain available for deeper
-walkthroughs.
+Use `npx mabridge --remote` to expose the bridges through a Cloudflare HTTPS tunnel.
 
 ## Contributing
 

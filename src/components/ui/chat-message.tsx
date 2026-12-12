@@ -2847,7 +2847,7 @@ function ToolTraceGroupRow({
           </TraceLine>
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent keepMounted>
-          <View className="ml-sp-2 gap-sp-1.5 pl-sp-3">
+          <View className="ml-sp-2 gap-sp-1.5 border-l border-border pl-sp-3 dark:border-border-dark">
             {children}
           </View>
         </TraceCollapsibleContent>
@@ -3113,7 +3113,12 @@ function ToolTraceRow({
           {line}
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent>
-          <View className="ml-sp-2 gap-sp-1.5 pl-sp-3">
+          <View
+            className={cn(
+              "ml-sp-2 gap-sp-1.5 pl-sp-3",
+              nested ? undefined : "border-l border-border dark:border-border-dark",
+            )}
+          >
             <ToolTraceDetail
               onOpenConversation={onOpenConversation}
               record={record}

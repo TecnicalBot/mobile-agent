@@ -5,7 +5,7 @@ import {
 } from "@/modules/agents/agent-markdown";
 import { serializeSkillToMarkdown } from "@/modules/skills/skill-markdown";
 
-const DATABASE_VERSION = 37;
+const DATABASE_VERSION = 38;
 
 const CORE_SCHEMA_REPAIR_SQL = `
   PRAGMA journal_mode = WAL;
@@ -1725,6 +1725,38 @@ export async function migrateAppDatabase(db: SQLiteDatabase) {
       ON workspace_file_conversations(conversation_id);
     `);
     currentVersion = 37;
+  }
+
+  if (currentVersion === 37) {
+    // Harness tool results used to persist inline base64 images in message
+    // metadata. Move those bytes to the media directory and keep only a short
+    // reference, the same shape new records use.
+    const { migrateInlinePreviewImages } = await import(
+      "@/core/services/tool-media"
+    );
+    const rows = await db.getAllAsync<{
+      id: string;
+      metadata_json: string;
+    }>(
+      "SELECT id, metadata_json FROM messages WHERE metadata_json LIKE '%data:image/%'",
+    );
+
+    for (const row of rows) {
+      let metadata: unknown;
+      try {
+        metadata = JSON.parse(row.metadata_json);
+      } catch {
+        continue;
+      }
+
+      if (!migrateInlinePreviewImages(metadata)) continue;
+      await db.runAsync(`UPDATE messages SET metadata_json = ? WHERE id = ?`, [
+        JSON.stringify(metadata),
+        row.id,
+      ]);
+    }
+
+    currentVersion = 38;
   }
 
   await db.execAsync(`PRAGMA user_version = ${currentVersion}`);

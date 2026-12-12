@@ -222,7 +222,7 @@ describe("Antigravity transcript updates", () => {
     expect(assistant.metadata?.toolExecutions?.[0]).toMatchObject({
       toolName: "Read file again",
       status: "completed",
-      inputSummary: JSON.stringify({ path: "/tmp/project/a.ts" }),
+      inputSummary: JSON.stringify({ path: "/tmp/project/a.ts" }, null, 2),
       outputSummary: "export const a = 1;",
     });
     expect(assistant.metadata?.toolRunAnchors).toHaveLength(1);

@@ -139,7 +139,6 @@ export function createMarkdownStyles(input: {
     },
     link: {
       color: input.linkColor,
-      textDecorationLine: "underline",
     },
     list_item: {
       alignItems: "flex-start",

@@ -20,6 +20,7 @@ import {
   Database,
   Download,
   Eye,
+  Globe,
   Loader,
   ListTodo,
   Pencil,
@@ -164,6 +165,7 @@ import { downloadText } from "@/core/services/download-service";
 import { cn } from "@/core/utils";
 import { useTheme } from "@/hooks/use-theme";
 import { registerChatMarkdownRules } from "@/modules/chat/markdown-rules";
+import { linkHost, readSourceLink } from "@/modules/chat/markdown-links";
 import {
   type ChatMarkdownStyles,
   createMarkdownStyles,
@@ -233,6 +235,54 @@ type ChatMessageProps = {
   workspaceFiles: WorkspaceFile[];
 };
 
+const MarkdownLinkContext = createContext<{
+  onLinkPress: (url: string) => boolean;
+}>({ onLinkPress: () => false });
+
+/**
+ * One of the links an answer used as its source. Models list them as bare
+ * bullets, which otherwise read as an underlined URL; showing the label with
+ * the site's host names the source the way a citation does.
+ */
+function SourceLinkRow({ href, label }: { href: string; label: string }) {
+  const theme = useTheme();
+  const { onLinkPress } = useContext(MarkdownLinkContext);
+  const host = linkHost(href);
+
+  return (
+    <Pressable
+      accessibilityHint="Opens in the browser"
+      accessibilityLabel={host ? `${label} (${host})` : label}
+      accessibilityRole="link"
+      className="mb-sp-2 max-w-full flex-row items-center gap-sp-2 self-start rounded-xl bg-card py-sp-1.5 pl-sp-1.5 pr-sp-3 dark:bg-card-dark"
+      onPress={() => {
+        onLinkPress(href);
+      }}
+      style={({ pressed }) => (pressed ? { opacity: 0.65 } : null)}
+    >
+      <View className="h-7 w-7 shrink-0 items-center justify-center rounded-full bg-muted dark:bg-muted-dark">
+        <Globe color={theme.textSecondary} size={15} />
+      </View>
+      <View className="min-w-0 shrink gap-0.5">
+        <Text
+          className="font-sans text-sm font-medium text-foreground dark:text-foreground-dark"
+          numberOfLines={1}
+        >
+          {label}
+        </Text>
+        {host ? (
+          <Text
+            className="font-sans text-xs text-muted-foreground dark:text-muted-foreground-dark"
+            numberOfLines={1}
+          >
+            {host}
+          </Text>
+        ) : null}
+      </View>
+    </Pressable>
+  );
+}
+
 const MARKDOWN_RULES = {
   // AstRenderer also invents a new root key on every render. A stable AST
   // alone is insufficient: that root would still remount every media card.
@@ -264,7 +314,39 @@ const MARKDOWN_RULES = {
       uri={String(node.attributes.src ?? "")}
     />
   ),
+  paragraph: (node, children, _parent, styles) => {
+    const source = readSourceLink(node);
+
+    if (source) {
+      return (
+        <View key={node.key} style={styles._VIEW_SAFE_paragraph}>
+          <SourceLinkRow
+            href={source.href}
+            label={source.label || source.href}
+          />
+        </View>
+      );
+    }
+
+    return (
+      <View key={node.key} style={styles._VIEW_SAFE_paragraph}>
+        {children}
+      </View>
+    );
+  },
   list_item: (node, children, parent, styles) => {
+    const source = readSourceLink(node);
+
+    if (source) {
+      return (
+        <SourceLinkRow
+          href={source.href}
+          key={node.key}
+          label={source.label || source.href}
+        />
+      );
+    }
+
     const list = parent.find(
       (parentNode) =>
         parentNode.type === "bullet_list" || parentNode.type === "ordered_list",
@@ -1202,27 +1284,31 @@ const MarkdownContent = memo(function MarkdownContent({
   // started in. Code and table cards keep their own views.
   if (selectable) {
     return (
-      <SelectableMarkdown
-        ast={ast}
-        markdownit={MARKDOWN_PARSER}
-        onLinkPress={onLinkPress}
-        rules={MARKDOWN_RULES}
-        styles={styles}
-      />
+      <MarkdownLinkContext.Provider value={{ onLinkPress }}>
+        <SelectableMarkdown
+          ast={ast}
+          markdownit={MARKDOWN_PARSER}
+          onLinkPress={onLinkPress}
+          rules={MARKDOWN_RULES}
+          styles={styles}
+        />
+      </MarkdownLinkContext.Provider>
     );
   }
 
   return (
-    <Markdown
-      markdownit={MARKDOWN_PARSER}
-      mergeStyle={false}
-      onLinkPress={onLinkPress}
-      rules={MARKDOWN_RULES}
-      style={styles}
-    >
-      {/* AST arrays are supported by the runtime but omitted from its React types. */}
-      {ast as unknown as ReactNode}
-    </Markdown>
+    <MarkdownLinkContext.Provider value={{ onLinkPress }}>
+      <Markdown
+        markdownit={MARKDOWN_PARSER}
+        mergeStyle={false}
+        onLinkPress={onLinkPress}
+        rules={MARKDOWN_RULES}
+        style={styles}
+      >
+        {/* AST arrays are supported by the runtime but omitted from its React types. */}
+        {ast as unknown as ReactNode}
+      </Markdown>
+    </MarkdownLinkContext.Provider>
   );
 });
 
@@ -1482,7 +1568,7 @@ const ChatMessageContent = memo(function ChatMessageContent({
         borderColor: theme.border,
         codeBackground: theme.backgroundElement,
         inlineCodeBackground: theme.backgroundSelected,
-        linkColor: theme.text,
+        linkColor: theme.link,
         mutedText: theme.textSecondary,
         tableHeaderBackground: theme.backgroundSelected,
         text: theme.text,
@@ -1491,6 +1577,7 @@ const ChatMessageContent = memo(function ChatMessageContent({
       theme.border,
       theme.backgroundElement,
       theme.backgroundSelected,
+      theme.link,
       theme.text,
       theme.textSecondary,
     ],
@@ -2791,7 +2878,7 @@ function ToolTraceGroupRow({
           </TraceLine>
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent keepMounted>
-          <View className="ml-sp-2 gap-sp-1.5 border-l border-border pl-sp-3 dark:border-border-dark">
+          <View className="ml-sp-2 gap-sp-1.5 pl-sp-3">
             {children}
           </View>
         </TraceCollapsibleContent>
@@ -2909,7 +2996,11 @@ type ToolTraceRowProps = {
   expanded?: boolean;
   /** Elapsed time from the previous step, when known. */
   gapLabel?: string;
-  /** Rendered inside an expanded group row: no chevron, no second rail. */
+  /**
+   * Rendered inside an expanded group row, where every sibling runs the same
+   * tool: the group already names the tool, so the row drops its icon, its
+   * chevron and the second rail.
+   */
   nested?: boolean;
   onExpandedChange: (open: boolean) => void;
   onOpenConversation?: (conversationId: string) => void;
@@ -3012,14 +3103,16 @@ function ToolTraceRow({
 
   const line = (
     <TraceLine status={status}>
-      <TraceIcon>
-        {running ? (
-          <SpinningLoader color={theme.textSecondary} size={16} />
-        ) : (
-          /* eslint-disable-next-line react-hooks/static-components -- stable module-level lucide icon, no internal hooks */
-          <Icon color={theme.textSecondary} size={16} />
-        )}
-      </TraceIcon>
+      {nested && !running ? null : (
+        <TraceIcon>
+          {running ? (
+            <SpinningLoader color={theme.textSecondary} size={16} />
+          ) : (
+            /* eslint-disable-next-line react-hooks/static-components -- stable module-level lucide icon, no internal hooks */
+            <Icon color={theme.textSecondary} size={16} />
+          )}
+        </TraceIcon>
+      )}
       <TraceTitle
         className={status === "error" ? undefined : "text-muted-foreground dark:text-muted-foreground-dark"}
       >
@@ -3047,12 +3140,7 @@ function ToolTraceRow({
           {line}
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent>
-          <View
-            className={cn(
-              "ml-sp-2 gap-sp-1.5 pl-sp-3",
-              nested ? undefined : "border-l border-border dark:border-border-dark",
-            )}
-          >
+          <View className="ml-sp-2 gap-sp-1.5 pl-sp-3">
             <ToolTraceDetail
               onOpenConversation={onOpenConversation}
               record={record}

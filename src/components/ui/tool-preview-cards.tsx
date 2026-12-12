@@ -1,29 +1,11 @@
 import { type ReactNode } from "react";
 import { Text, View } from "react-native";
 import {
-  BellRing,
-  BookOpen,
-  CalendarClock,
   CheckCircle2,
   ChevronRight,
   Circle,
-  Clapperboard,
   Clock,
-  Combine,
-  Download,
-  FilePlus,
   FileText,
-  FolderOpen,
-  Globe,
-  KeyRound,
-  ListTodo,
-  MessageCircleQuestionMark,
-  Mic,
-  Plug,
-  Scissors,
-  Search,
-  Volume2,
-  type LucideIcon,
 } from "lucide-react-native";
 
 import type { ToolExecutionRecord } from "@/core/types/app-state";
@@ -118,18 +100,14 @@ function Card({
 }
 
 function CardHeader({
-  icon: Icon,
   title,
   meta,
 }: {
-  icon: LucideIcon;
   title: string;
   meta?: string | null;
 }) {
-  const theme = useTheme();
   return (
     <View className="flex-row items-center gap-sp-2">
-      <Icon color={theme.textSecondary} size={16} />
       <Text
         className="min-w-0 flex-1 font-sans text-sm font-medium text-muted-foreground dark:text-muted-foreground-dark"
         numberOfLines={1}
@@ -138,7 +116,7 @@ function CardHeader({
       </Text>
       {meta ? (
         <Text
-          className="shrink-0 font-sans text-xs text-muted-foreground dark:text-muted-foreground-dark"
+          className="min-w-0 shrink font-sans text-xs text-muted-foreground dark:text-muted-foreground-dark"
           numberOfLines={1}
         >
           {meta}
@@ -207,7 +185,6 @@ function TodoCard({ record }: { record: ToolExecutionRecord }) {
   return (
     <Card>
       <CardHeader
-        icon={ListTodo}
         title="Tasks"
         meta={`${done}/${items.length} done`}
       />
@@ -272,7 +249,6 @@ function QuestionCard({ record }: { record: ToolExecutionRecord }) {
   return (
     <Card>
       <CardHeader
-        icon={MessageCircleQuestionMark}
         title="Answers"
         meta={`${rows.length}`}
       />
@@ -307,7 +283,7 @@ function PageCard({ record }: { record: ToolExecutionRecord }) {
 
   return (
     <Card>
-      <CardHeader icon={Globe} title={title ?? "Web page"} />
+      <CardHeader title={title ?? "Web page"} />
       {url ? (
         <Text
           className="font-sans text-xs text-blue-600 dark:text-blue-400"
@@ -344,7 +320,6 @@ function VoicesCard({ record }: { record: ToolExecutionRecord }) {
   return (
     <Card>
       <CardHeader
-        icon={Mic}
         title="Available voices"
         meta={`${num(data?.count) ?? voices.length} total`}
       />
@@ -387,7 +362,6 @@ function SpeechCard({ record }: { record: ToolExecutionRecord }) {
   return (
     <Card>
       <CardHeader
-        icon={Volume2}
         title="Narration"
         meta={duration ?? `${parts.length} parts`}
       />
@@ -415,21 +389,21 @@ function SpeechCard({ record }: { record: ToolExecutionRecord }) {
   );
 }
 
-const FILE_CARDS: Record<string, { icon: LucideIcon; title: string }> = {
-  downloadFile: { icon: Download, title: "Downloaded file" },
-  mergeDocuments: { icon: Combine, title: "Merged document" },
-  mergePdfs: { icon: Combine, title: "Merged PDF" },
-  splitDocument: { icon: Scissors, title: "Document parts" },
-  splitPdf: { icon: Scissors, title: "PDF parts" },
-  updateDocument: { icon: FileText, title: "Updated document" },
-  createFile: { icon: FilePlus, title: "Created file" },
-  write: { icon: FilePlus, title: "Wrote file" },
-  deleteEntry: { icon: FileText, title: "Deleted entry" },
-  createDirectory: { icon: FolderOpen, title: "Created folder" },
-  moveEntry: { icon: FolderOpen, title: "Moved entry" },
-  renameEntry: { icon: FileText, title: "Renamed entry" },
-  exportWorkspaceFileToFolder: { icon: Download, title: "Exported file" },
-  importFolderFileToWorkspace: { icon: FilePlus, title: "Imported file" },
+const FILE_CARDS: Record<string, { title: string }> = {
+  downloadFile: { title: "Downloaded file" },
+  mergeDocuments: { title: "Merged document" },
+  mergePdfs: { title: "Merged PDF" },
+  splitDocument: { title: "Document parts" },
+  splitPdf: { title: "PDF parts" },
+  updateDocument: { title: "Updated document" },
+  createFile: { title: "Created file" },
+  write: { title: "Wrote file" },
+  deleteEntry: { title: "Deleted entry" },
+  createDirectory: { title: "Created folder" },
+  moveEntry: { title: "Moved entry" },
+  renameEntry: { title: "Renamed entry" },
+  exportWorkspaceFileToFolder: { title: "Exported file" },
+  importFolderFileToWorkspace: { title: "Imported file" },
 };
 
 function fileRows(data: Data): { name: string; meta: string | null }[] {
@@ -491,7 +465,6 @@ function FileResultCard({ record }: { record: ToolExecutionRecord }) {
   return (
     <Card>
       <CardHeader
-        icon={config.icon}
         title={config.title}
         meta={`${rows.length}`}
       />
@@ -524,7 +497,7 @@ function ScheduleCard({ record }: { record: ToolExecutionRecord }) {
   if (record.toolName === "cancel_schedule") {
     return (
       <Card>
-        <CardHeader icon={CalendarClock} title="Schedule canceled" />
+        <CardHeader title="Schedule canceled" />
         <Muted>{pick(data, ["title", "id"]) ?? "Job removed"}</Muted>
       </Card>
     );
@@ -537,7 +510,6 @@ function ScheduleCard({ record }: { record: ToolExecutionRecord }) {
     return (
       <Card>
         <CardHeader
-          icon={CalendarClock}
           title="Scheduled jobs"
           meta={`${num(data.count) ?? schedules.length} total`}
         />
@@ -573,7 +545,6 @@ function ScheduleCard({ record }: { record: ToolExecutionRecord }) {
   return (
     <Card>
       <CardHeader
-        icon={CalendarClock}
         title={title}
         meta={str(data.timezone) ?? undefined}
       />
@@ -595,12 +566,11 @@ function ScheduleCard({ record }: { record: ToolExecutionRecord }) {
 
 const MANAGEMENT_CARDS: Record<
   string,
-  { icon: LucideIcon; title: string; noun: string }
+  { title: string; noun: string }
 > = {
-  managePlugin: { icon: Plug, title: "Plugins", noun: "plugin" },
-  manageSkill: { icon: BookOpen, title: "Skills", noun: "skill" },
+  managePlugin: { title: "Plugins", noun: "plugin" },
+  manageSkill: { title: "Skills", noun: "skill" },
   importSkillFromUrl: {
-    icon: BookOpen,
     title: "Imported skill",
     noun: "skill",
   },
@@ -626,7 +596,7 @@ function ManagementCard({ record }: { record: ToolExecutionRecord }) {
         : "Updated";
     return (
       <Card>
-        <CardHeader icon={config.icon} title={`${action} ${config.noun}`} />
+        <CardHeader title={`${action} ${config.noun}`} />
         <Text className="font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark">
           {changed}
         </Text>
@@ -642,7 +612,6 @@ function ManagementCard({ record }: { record: ToolExecutionRecord }) {
     return (
       <Card>
         <CardHeader
-          icon={config.icon}
           title={config.title}
           meta={str(data.version) ? `v${str(data.version)}` : null}
         />
@@ -672,7 +641,6 @@ function ManagementCard({ record }: { record: ToolExecutionRecord }) {
   return (
     <Card>
       <CardHeader
-        icon={config.icon}
         title={config.title}
         meta={`${num(data.count) ?? list.length} total`}
       />
@@ -701,7 +669,7 @@ function AnnouncementCard({ record }: { record: ToolExecutionRecord }) {
   const message = str(data?.message) ?? str(record.announcement?.message);
   return (
     <Card>
-      <CardHeader icon={BellRing} title="Announcement armed" />
+      <CardHeader title="Announcement armed" />
       <Muted>{message ?? "You will be notified when this run finishes."}</Muted>
     </Card>
   );
@@ -713,7 +681,6 @@ function SecretCard({ record }: { record: ToolExecutionRecord }) {
   return (
     <Card>
       <CardHeader
-        icon={KeyRound}
         title="Secret request"
         meta={str(data.status)}
       />
@@ -742,9 +709,10 @@ function BrowserCard({ record }: { record: ToolExecutionRecord }) {
   return (
     <Card>
       <CardHeader
-        icon={Globe}
-        title={BROWSER_ACTIONS[action] ?? "Used the browser"}
-        meta={title ?? undefined}
+        // The page's own title is what tells siblings apart; the action is the
+        // secondary label.
+        title={title ?? BROWSER_ACTIONS[action] ?? "Used the browser"}
+        meta={title ? (BROWSER_ACTIONS[action] ?? "Browser") : null}
       />
       {url ? (
         <Text
@@ -796,7 +764,6 @@ function SearchCard({ record }: { record: ToolExecutionRecord }) {
       : [];
   const text = record.preview?.text ?? lines.join("\n");
   if (!text?.trim()) return null;
-  const Icon = record.toolName === "listDirectory" ? FolderOpen : Search;
   const count = num(data?.count);
   const title =
     record.preview?.title ??
@@ -804,7 +771,6 @@ function SearchCard({ record }: { record: ToolExecutionRecord }) {
   return (
     <Card>
       <CardHeader
-        icon={Icon}
         title={title}
         meta={record.preview?.truncated || data?.truncated === true ? "Truncated" : null}
       />
@@ -831,16 +797,9 @@ const MEDIA_TEXT_TOOLS = new Set([
 function MediaTextCard({ record }: { record: ToolExecutionRecord }) {
   const text = record.preview?.text;
   if (!text?.trim()) return null;
-  const Icon =
-    record.toolName === "ocr"
-      ? Search
-      : record.toolName === "exportEditorPackage"
-        ? Clapperboard
-        : Volume2;
   return (
     <Card>
       <CardHeader
-        icon={Icon}
         title={record.preview?.title ?? "Result"}
         meta={record.preview?.truncated ? "Truncated" : null}
       />

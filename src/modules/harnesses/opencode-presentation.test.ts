@@ -634,8 +634,41 @@ describe("OpenCode presentation identity", () => {
   });
 });
 
-describe("OpenCode shared questionnaire adapter", () => {
-  const form: FormInfo = {
+describe("OpenCode user attachments", () => {
+  it("keeps workspace attachment ids echoed on the stored user row", () => {
+    const messages = [
+      {
+        id: "msg_user",
+        type: "user",
+        time: { created: 1 },
+        text: "What is in this image?",
+        metadata: {
+          mobileAgentSelectedFileIds: ["file_1", "file_2"],
+        },
+      },
+    ] as SessionMessageInfo[];
+
+    const [message] = presentOpenCodeMessages(messages, "ses_1", false);
+    expect(message.metadata?.selectedFileIds).toEqual(["file_1", "file_2"]);
+  });
+
+  it("ignores malformed attachment metadata", () => {
+    const messages = [
+      {
+        id: "msg_user",
+        type: "user",
+        time: { created: 1 },
+        text: "No files",
+        metadata: { mobileAgentSelectedFileIds: "file_1" },
+      },
+    ] as SessionMessageInfo[];
+
+    const [message] = presentOpenCodeMessages(messages, "ses_1", false);
+    expect(message.metadata?.selectedFileIds).toBeUndefined();
+  });
+});
+
+describe("OpenCode shared questionnaire adapter", () => {  const form: FormInfo = {
     id: "form_1",
     sessionID: "ses_1",
     title: "Details",

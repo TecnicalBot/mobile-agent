@@ -190,6 +190,18 @@ describe("seedDefaultEntries", () => {
   });
 
   it("does not seed the default MCP server when the same URL and label exist", async () => {
+    // Keep the skill seeding deterministic; this test only asserts on the MCP
+    // server, and an unstubbed fetch made it time out on slow networks.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(SKILL_MARKDOWN, {
+          status: 200,
+          headers: { "Content-Type": "text/markdown" },
+        }),
+      ),
+    );
+
     const { repositories } = createFakeRepositories({
       servers: [
         {

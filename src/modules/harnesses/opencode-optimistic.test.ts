@@ -7,6 +7,7 @@ import {
   OPENCODE_PENDING_SESSION_PREFIX,
   optimisticPromptPresentInSnapshot,
   presentOptimisticOpenCodePrompt,
+  withPromptAttachments,
   type OptimisticOpenCodePrompt,
 } from "@/modules/harnesses/opencode-optimistic";
 
@@ -135,5 +136,67 @@ describe("presentOptimisticOpenCodePrompt", () => {
     expect(
       presentOptimisticOpenCodePrompt(prompt({ userID: "user_7" }), 12).id,
     ).toBe("user_7");
+  });
+
+  it("shows the attachments sent with the pending prompt", () => {
+    expect(
+      presentOptimisticOpenCodePrompt(
+        prompt({ selectedFileIds: ["file_1"] }),
+        12,
+      ).metadata?.selectedFileIds,
+    ).toEqual(["file_1"]);
+  });
+});
+
+describe("withPromptAttachments", () => {
+  const row = (id: string, role: "user" | "assistant", sequence = 1) => ({
+    id,
+    conversationId: "ses_1",
+    role,
+    content: "hello harness",
+    metadata: null,
+    status: "completed" as const,
+    error: null,
+    sequence,
+    createdAt: "2026-12-01T10:00:00.000Z",
+    updatedAt: "2026-12-01T10:00:00.000Z",
+  });
+
+  it("restores attachments on a user row that dropped the prompt metadata", () => {
+    const [patched] = withPromptAttachments(
+      [row("user_1", "user")],
+      new Map([["user_1", ["file_1", "file_2"]]]),
+    );
+
+    expect(patched.metadata?.selectedFileIds).toEqual(["file_1", "file_2"]);
+  });
+
+  it("keeps the metadata the host did echo", () => {
+    const original = {
+      ...row("user_1", "user"),
+      metadata: { selectedFileIds: ["host_file"] },
+    };
+    const [patched] = withPromptAttachments(
+      [original],
+      new Map([["user_1", ["file_1"]]]),
+    );
+
+    expect(patched).toBe(original);
+  });
+
+  it("returns the same array and rows when nothing needs patching", () => {
+    const messages = [row("user_1", "user"), row("asst_1", "assistant", 2)];
+    expect(withPromptAttachments(messages, new Map())).toBe(messages);
+    expect(
+      withPromptAttachments(messages, new Map([["user_2", ["file_1"]]])),
+    ).toBe(messages);
+  });
+
+  it("keeps row identity across repeated presentations", () => {
+    const attachments = new Map([["user_1", ["file_1"]]]);
+    const first = withPromptAttachments([row("user_1", "user")], attachments)[0];
+    const second = withPromptAttachments([row("user_1", "user")], attachments)[0];
+
+    expect(second).toBe(first);
   });
 });

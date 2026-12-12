@@ -89,6 +89,7 @@ import {
   OPENCODE_PENDING_SESSION_PREFIX,
   optimisticPromptPresentInSnapshot,
   presentOptimisticOpenCodePrompt,
+  withPromptAttachments,
   type OptimisticOpenCodePrompt,
 } from "@/modules/harnesses/opencode-optimistic";
 import {
@@ -178,6 +179,9 @@ function useOpenCodeHarnessController() {
   // real snapshot row as soon as OpenCode returns one.
   const [optimisticPrompt, setOptimisticPrompt] =
     useState<OptimisticOpenCodePrompt | null>(null);
+  // Workspace files sent with a prompt, keyed by the user-message id the host
+  // returned. Used when the stored row does not carry the prompt metadata.
+  const promptAttachments = useRef(new Map<string, string[]>());
   const connection = useRef<SavedOpenCodeConnection | null>(null);
   const generation = useRef(0);
   const mutation = useRef(false);
@@ -739,7 +743,10 @@ function useOpenCodeHarnessController() {
         // A local mirror never owns the running state; the harness does.
         // Completed/failed is safer than leaving a streaming row behind when
         // the user switches to a direct model mid-turn.
-        messages: mergeHarnessTranscript(remoteMessages, localMessages),
+        messages: mergeHarnessTranscript(
+          withPromptAttachments(remoteMessages, promptAttachments.current),
+          localMessages,
+        ),
       });
     },
     [conversationAdapter, repositories, syncConversationMessages],
@@ -1220,25 +1227,29 @@ function useOpenCodeHarnessController() {
       next,
     );
     presentedMessagesRef.current = stable;
+    const attached = withPromptAttachments(stable, promptAttachments.current);
 
     if (!optimisticPrompt) {
-      return stable;
+      return attached;
     }
     const matchesCurrentSession = sessionID
       ? optimisticPrompt.sessionID === sessionID
       : isPendingOptimisticSession(optimisticPrompt.sessionID);
     if (!matchesCurrentSession) {
-      return stable;
+      return attached;
     }
     if (
       snapshot?.session.id === sessionID &&
       optimisticPromptPresentInSnapshot(snapshot.messages, optimisticPrompt)
     ) {
-      return stable;
+      return attached;
     }
 
     const sequence = (stable.at(-1)?.sequence ?? 0) + 1;
-    return [...stable, presentOptimisticOpenCodePrompt(optimisticPrompt, sequence)];
+    return [
+      ...attached,
+      presentOptimisticOpenCodePrompt(optimisticPrompt, sequence),
+    ];
   }, [optimisticPrompt, sessionID, snapshot]);
 
   // Drop the pending row as soon as the real snapshot carries it. Keeping it
@@ -1434,6 +1445,7 @@ function useOpenCodeHarnessController() {
       userID: null,
       previousMessageID: startPreviousMessageID,
       content: input.content.trim(),
+      selectedFileIds: input.selectedFileIds ? [...input.selectedFileIds] : [],
       createdAt: submittedAt,
       submittedAt,
     };
@@ -1566,12 +1578,30 @@ function useOpenCodeHarnessController() {
           sessionID: id,
           text,
           files: files.length ? files : undefined,
+          ...(input.selectedFileIds?.length
+            ? {
+                metadata: {
+                  // The host echoes this back on the stored user message, so
+                  // the local mirror keeps rendering the attachment cards.
+                  mobileAgentSelectedFileIds: input.selectedFileIds,
+                },
+              }
+            : {}),
           delivery: input.delivery === "steer" ? "steer" : "queue",
           resume: true,
         },
         { signal },
       );
       patchOptimistic({ previousMessageID, userID: prompt.id });
+      if (input.selectedFileIds?.length) {
+        const attachments = promptAttachments.current;
+        attachments.set(prompt.id, [...input.selectedFileIds]);
+        while (attachments.size > 50) {
+          const oldest = attachments.keys().next().value;
+          if (oldest === undefined) break;
+          attachments.delete(oldest);
+        }
+      }
       setPendingPrompt({
         sessionID: id,
         userID: prompt.id,

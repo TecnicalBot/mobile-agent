@@ -507,6 +507,17 @@ export function buildUsageSnapshot(input: {
   } satisfies ModelUsageSnapshot;
 }
 
+/**
+ * A mid-run steer splits the assistant's row. Only text streamed before the
+ * steer gives the pre-split row a frozen copy of the live activity metadata;
+ * with no text the empty row is dropped, so the continuation row must inherit
+ * the live accumulators (tool traces, reasoning, timeline) instead of starting
+ * empty and losing them.
+ */
+export function hasStreamedTextBeforeSteer(preSplitText: string) {
+  return preSplitText.trim().length > 0;
+}
+
 export function buildAssistantMetadata(input: {
   contextBreakdown?: MessageMetadata["contextBreakdown"];
   contextCompactions?: MessageMetadata["contextCompactions"];

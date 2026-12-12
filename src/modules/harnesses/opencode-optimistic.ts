@@ -12,6 +12,8 @@ export type OptimisticOpenCodePrompt = {
   /** Last message the user could see before sending. */
   previousMessageID: string | null;
   content: string;
+  /** Workspace attachments sent with this prompt, kept for the bubble. */
+  selectedFileIds?: string[];
   createdAt: number;
   submittedAt: number;
 };
@@ -79,6 +81,63 @@ export function optimisticPromptPresentInSnapshot(
   return lastUser ? isMatchingUserMessage(lastUser, prompt) : false;
 }
 
+// Patched rows are cached so a snapshot poll keeps the same object identity for
+// an unchanged user row; chat cells are memoized on that identity.
+const PROMPT_ATTACHMENT_CACHE_LIMIT = 200;
+const attachmentRowCache = new Map<string, StoredMessage>();
+
+/**
+ * Not every harness version echoes prompt metadata back on the stored user
+ * row. Those rows would then be missing the workspace files the user attached,
+ * so the model mentions "the image above" while the chat shows nothing. Fill
+ * the ids in from the phone's own record of what it sent.
+ */
+export function withPromptAttachments(
+  messages: StoredMessage[],
+  attachments: ReadonlyMap<string, readonly string[]>,
+): StoredMessage[] {
+  if (attachments.size === 0) {
+    return messages;
+  }
+
+  let changed = false;
+  const next = messages.map((message) => {
+    if (
+      message.role !== "user" ||
+      (message.metadata?.selectedFileIds?.length ?? 0) > 0
+    ) {
+      return message;
+    }
+    const ids = attachments.get(message.id);
+    if (!ids || ids.length === 0) {
+      return message;
+    }
+
+    const key = `${message.id}\u0000${ids.join(",")}`;
+    const cached = attachmentRowCache.get(key);
+    if (cached) {
+      changed = true;
+      return cached;
+    }
+
+    const patched: StoredMessage = {
+      ...message,
+      metadata: { ...message.metadata, selectedFileIds: [...ids] },
+    };
+    if (attachmentRowCache.size >= PROMPT_ATTACHMENT_CACHE_LIMIT) {
+      const oldest = attachmentRowCache.keys().next().value;
+      if (oldest !== undefined) {
+        attachmentRowCache.delete(oldest);
+      }
+    }
+    attachmentRowCache.set(key, patched);
+    changed = true;
+    return patched;
+  });
+
+  return changed ? next : messages;
+}
+
 export function presentOptimisticOpenCodePrompt(
   prompt: OptimisticOpenCodePrompt,
   sequence: number,
@@ -91,7 +150,10 @@ export function presentOptimisticOpenCodePrompt(
     content: prompt.content,
     // Attachment annotations are part of the final prompt text sent to the
     // harness, so the bubble matches the remote user row once it arrives.
-    metadata: null,
+    metadata:
+      prompt.selectedFileIds && prompt.selectedFileIds.length > 0
+        ? { selectedFileIds: prompt.selectedFileIds }
+        : null,
     status: "completed",
     error: null,
     sequence,

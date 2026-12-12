@@ -1,4 +1,6 @@
 import type { ToolExecutionRecord } from "@/core/types/app-state";
+import { persistInlineImage } from "@/core/services/tool-media";
+import { summarizeValue } from "@/modules/tools/built-in/shared";
 import {
   buildToolPreview,
   type ToolPreviewContentPart,
@@ -25,23 +27,35 @@ export type HarnessToolExecutionInput = {
 export function presentHarnessToolExecution(
   input: HarnessToolExecutionInput,
 ): ToolExecutionRecord {
-  const content = input.content ?? [];
+  // Harness image results arrive inline as base64. Message metadata is written
+  // on every poll and kept in memory by every snapshot, so the bytes go to the
+  // media directory and the trace only references the file.
+  const content = (input.content ?? []).map((item) =>
+    item.type === "file" ? { ...item, uri: persistInlineImage(item.uri) } : item,
+  );
   return {
     ...(input.id ? { id: input.id } : {}),
     toolName: input.toolName,
     ...(input.traceOrder !== undefined ? { traceOrder: input.traceOrder } : {}),
     status: input.status,
-    inputSummary: input.input === undefined ? "" : JSON.stringify(input.input),
+    // Remote harness content can be an entire file or command log. Persisting
+    // that verbatim in message metadata made heavy sessions grow without bound
+    // (each poll rewrote the JSON and every snapshot kept a copy in JS). Bound
+    // the summaries exactly like direct tools; the expanded trace still shows
+    // up to TOOL_PREVIEW_TEXT_LIMIT via `preview.text`.
+    inputSummary: input.input === undefined ? "" : summarizeValue(input.input),
     outputSummary:
       input.content === undefined || input.content === null
         ? null
-        : content
-            .map((item) =>
-              item.type === "text"
-                ? item.text
-                : `[file] ${item.name?.trim() || item.mime}`,
-            )
-            .join("\n"),
+        : summarizeValue(
+            content
+              .map((item) =>
+                item.type === "text"
+                  ? item.text
+                  : `[file] ${item.name?.trim() || item.mime}`,
+              )
+              .join("\n"),
+          ),
     error: input.error ?? null,
     createdAt: input.createdAt,
     preview: buildToolPreview({

@@ -11,6 +11,7 @@ import { ScenePreviewHost } from "@/components/ui/video-preview-host";
 import { MixCheckHost } from "@/components/ui/video-mix-host";
 import { VideoRenderHost } from "@/components/ui/video-render-host";
 import { migrateAppDatabase } from "@/core/db/database";
+import { pruneOrphanedToolMedia } from "@/core/services/tool-media";
 import { AppStateProvider } from "@/providers/app-state";
 import { HarnessProvider } from "@/providers/harness-state";
 import { PhoneBridgeProvider } from "@/providers/phone-bridge-state";
@@ -36,7 +37,7 @@ import {
   ThemeProvider,
 } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
-import { SQLiteProvider } from "expo-sqlite";
+import { SQLiteProvider, useSQLiteContext } from "expo-sqlite";
 import { X } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
@@ -309,6 +310,25 @@ function ReleaseUpdateNotice() {
   return null;
 }
 
+/**
+ * Delete tool result images whose chat was removed. Waiting keeps the sweep off
+ * the startup path; nothing here is needed before the first screen paints.
+ */
+function ToolMediaJanitor() {
+  const db = useSQLiteContext();
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void pruneOrphanedToolMedia(db).catch((error) => {
+        console.warn("tool-media: cleanup failed", error);
+      });
+    }, 8000);
+    return () => clearTimeout(timer);
+  }, [db]);
+
+  return null;
+}
+
 function SplashScreenController({
   ready,
 }: {
@@ -350,6 +370,7 @@ export default function MainLayout() {
                 <PhoneBridgeProvider>
                 <HarnessProvider>
                 <UpdateProvider>
+                  <ToolMediaJanitor />
                   <SplashScreenController ready={fontsReady} />
                   <NotificationObserver />
                   <InAppNotificationBanner />

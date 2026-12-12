@@ -1,4 +1,5 @@
 import type { ToolExecutionRecord } from "@/core/types/app-state";
+import { isToolMediaUri } from "@/modules/tools/tool-media-uri";
 
 /**
  * Preview text is persisted with every tool record (message metadata), so it
@@ -66,14 +67,29 @@ export function toolPreviewTitle(fallback: string, input: unknown): string {
 }
 
 /**
+ * Inline base64 images are persisted inside message metadata. A few full-size
+ * screenshots can add megabytes to every chat row, so keep small previews
+ * inline and let larger ones fall back to the file label.
+ */
+export const MAX_INLINE_IMAGE_URI_CHARS = 512 * 1024;
+
+/**
+ * Even small images add up: one record with a dozen frames would persist
+ * several megabytes. Extra images stay as file labels like other binaries.
+ */
+export const TOOL_PREVIEW_IMAGE_LIMIT = 6;
+
+/**
  * Remote host paths cannot be opened on this device. `allowFileImages` is for
- * local harnesses whose `file://` URIs really do exist on the phone.
+ * local harnesses whose `file://` URIs really do exist on the phone. `media://`
+ * is our own tool-media directory, so it is always safe.
  */
 function isRenderableImage(uri: string, allowFileImages: boolean): boolean {
   return (
     /^https?:\/\//i.test(uri) ||
-    /^data:image\//i.test(uri) ||
+    (/^data:image\//i.test(uri) && uri.length <= MAX_INLINE_IMAGE_URI_CHARS) ||
     /^workspace:\/\//i.test(uri) ||
+    isToolMediaUri(uri) ||
     (allowFileImages && /^file:\/\//i.test(uri))
   );
 }
@@ -96,8 +112,11 @@ export function buildToolPreview(input: {
   for (const item of input.content ?? []) {
     if (item.type === "text") {
       textParts.push(item.text);
-    } else if (
+      continue;
+    }
+    if (
       item.mime.startsWith("image/") &&
+      images.length < TOOL_PREVIEW_IMAGE_LIMIT &&
       isRenderableImage(item.uri, input.allowFileImages ?? false)
     ) {
       images.push({
@@ -105,10 +124,10 @@ export function buildToolPreview(input: {
         mimeType: item.mime,
         title: item.name?.trim() || title,
       });
-    } else {
-      // Never surface a host path, but still tell the user a file came back.
-      textParts.push(`[file] ${item.name?.trim() || item.mime}`);
+      continue;
     }
+    // Never surface a host path, but still tell the user a file came back.
+    textParts.push(`[file] ${item.name?.trim() || item.mime}`);
   }
   const text = textParts.join("\n");
   if (text.trim()) {

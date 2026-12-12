@@ -132,6 +132,20 @@ export function openCodeStoredMessageID(message: SessionMessageInfo): string {
 }
 
 /**
+ * Workspace file ids the phone attached to a prompt. OpenCode persists the
+ * prompt metadata and returns it on the user row, so the local mirror can keep
+ * showing the same attachment cards after a snapshot replaces the optimistic
+ * bubble.
+ */
+export function openCodeAttachmentFileIds(
+  message: Extract<SessionMessageInfo, { type: "user" }>,
+): string[] {
+  const value = message.metadata?.mobileAgentSelectedFileIds;
+  if (!Array.isArray(value)) return [];
+  return value.filter((id): id is string => typeof id === "string" && id.length > 0);
+}
+
+/**
  * Cheap change token for one remote message. OpenCode grows an in-flight
  * message in place and leaves finished rows untouched, so timestamps plus
  * per-part text lengths are enough to detect a rewrite without hashing the
@@ -139,7 +153,9 @@ export function openCodeStoredMessageID(message: SessionMessageInfo): string {
  */
 export function openCodeMessageToken(message: SessionMessageInfo): string {
   const head = `${message.type}:${message.time.created}`;
-  if (message.type === "user" || message.type === "system")
+  if (message.type === "user")
+    return `${head}:${message.text.length}:${openCodeAttachmentFileIds(message).join(",")}`;
+  if (message.type === "system")
     return `${head}:${message.text.length}`;
   if (message.type !== "assistant") return head;
   let token = `${head}:${message.time.streamed ?? ""}:${message.time.completed ?? ""}`;
@@ -192,7 +208,33 @@ export function openCodeSnapshotToken(snapshot: {
 type PresentedMessageCache = {
   token: string;
   message: StoredMessage;
+  size: number;
 };
+
+/** Rough retained size of a presented row, in JS string characters. */
+function presentedMessageSize(message: StoredMessage): number {
+  let size = message.content.length + (message.error?.length ?? 0);
+  for (const record of message.metadata?.toolExecutions ?? []) {
+    size +=
+      record.inputSummary.length +
+      (record.outputSummary?.length ?? 0) +
+      (record.error?.length ?? 0) +
+      (record.diff?.length ?? 0) +
+      (record.termux?.command.length ?? 0) +
+      (record.termux?.output?.length ?? 0);
+    const preview = record.preview;
+    if (preview) {
+      size += (preview.text?.length ?? 0) + (preview.uri?.length ?? 0);
+      for (const image of preview.images ?? []) {
+        size += image.uri.length + image.title.length;
+      }
+    }
+  }
+  for (const block of message.metadata?.reasoning ?? []) {
+    size += block.text.length;
+  }
+  return size;
+}
 
 // Presentation rebuilds `StoredMessage` objects from fresh HTTP payloads. React
 // memoized chat cells only keep their rendered output when those objects stay
@@ -200,9 +242,21 @@ type PresentedMessageCache = {
 // the remote row is unchanged. Without this every poll re-rendered every row.
 const presentedMessageCache = new Map<string, PresentedMessageCache>();
 const PRESENTED_MESSAGE_CACHE_LIMIT = 4000;
+// A count-only cap still lets a few large transcripts retain hundreds of MB of
+// tool previews and base64 images. Evict by retained size as well.
+const PRESENTED_MESSAGE_CACHE_BYTES = 16 * 1024 * 1024;
+let presentedMessageCacheBytes = 0;
+
+function forgetPresentedMessage(key: string) {
+  const cached = presentedMessageCache.get(key);
+  if (!cached) return;
+  presentedMessageCacheBytes -= cached.size;
+  presentedMessageCache.delete(key);
+}
 
 export function clearPresentedOpenCodeMessages() {
   presentedMessageCache.clear();
+  presentedMessageCacheBytes = 0;
 }
 
 /**
@@ -254,8 +308,21 @@ export function presentOpenCodeMessages(
       presentedMessageCache.set(key, cached);
       return cached.message;
     }
-    presentedMessageCache.delete(key);
-    presentedMessageCache.set(key, { token, message: stored });
+    forgetPresentedMessage(key);
+    const size = presentedMessageSize(stored);
+    presentedMessageCache.set(key, { token, message: stored, size });
+    presentedMessageCacheBytes += size;
+    // Evict least-recently-seen rows until both budgets fit. A single oversized
+    // row is still returned to this render and simply not retained.
+    while (
+      presentedMessageCache.size > 0 &&
+      (presentedMessageCache.size > PRESENTED_MESSAGE_CACHE_LIMIT ||
+        presentedMessageCacheBytes > PRESENTED_MESSAGE_CACHE_BYTES)
+    ) {
+      const oldestKey = presentedMessageCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      forgetPresentedMessage(oldestKey);
+    }
     return stored;
   };
 
@@ -306,6 +373,11 @@ export function presentOpenCodeMessages(
     const reasoning: NonNullable<
       NonNullable<StoredMessage["metadata"]>["reasoning"]
     > = [];
+    // The host echoes prompt metadata back on the user row. The phone sends
+    // its workspace file ids there so attachments survive presentation and a
+    // later sync; otherwise the model references an image the chat never shows.
+    const selectedFileIds =
+      message.type === "user" ? openCodeAttachmentFileIds(message) : [];
     if (message.type === "user") content = message.text;
     else
       message.content.forEach((part, index) => {
@@ -440,6 +512,7 @@ export function presentOpenCodeMessages(
             reasoning,
             toolRunAnchors,
             generatedVideos,
+            ...(selectedFileIds.length > 0 ? { selectedFileIds } : {}),
             ...(status === "streaming" ? { streamingText: textStreaming } : {}),
           },
           status,

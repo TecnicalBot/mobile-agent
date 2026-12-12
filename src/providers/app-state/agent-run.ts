@@ -187,6 +187,7 @@ import {
   buildSkillsSystemPrompt,
   buildUsageSnapshot,
   describePromptArtifactLocation,
+  hasStreamedTextBeforeSteer,
   pickEnabledTools,
   resolveAppliedSkills,
   upsertAgentRun,
@@ -2718,6 +2719,7 @@ export async function executeClaimedAgentRun(
       // and a fresh continuation row receives everything after — so the
       // steer renders mid-response instead of after the full reply.
       const preSplitText = assistantText;
+      const hasPreSplitText = hasStreamedTextBeforeSteer(preSplitText);
       const rowToSplit = activeAssistantMessage;
       // Deep copy: buildAssistantMetadata hands back the live closure
       // arrays by reference, and those are reset below for the
@@ -2726,7 +2728,7 @@ export async function executeClaimedAgentRun(
       const splitMetadata = liveSplitMetadata
         ? (JSON.parse(JSON.stringify(liveSplitMetadata)) as MessageMetadata)
         : null;
-      if (preSplitText.trim()) {
+      if (hasPreSplitText) {
         try {
           await repositories.messageRepository.updateContent({
             content: preSplitText,
@@ -2786,6 +2788,11 @@ export async function executeClaimedAgentRun(
         continuationRow = await repositories.messageRepository.create({
           conversationId: conversation.id,
           content: "",
+          // When nothing streamed before the steer the empty pre-split row is
+          // deleted, so the activity captured so far (tool traces, reasoning,
+          // timeline) only exists in this run's closures. Seed it onto the
+          // continuation row so it is visible and durable immediately.
+          ...(hasPreSplitText ? {} : { metadata: splitMetadata }),
           role: "assistant",
           sequence: await repositories.messageRepository.getNextSequence(
             conversation.id,
@@ -2805,9 +2812,12 @@ export async function executeClaimedAgentRun(
       }
 
       // Pending debounced writes for the old row are dropped so they cannot
-      // land on the new one, text-anchored activity metadata restarts with
-      // the continuation row (its frozen copy stays on the previous row),
-      // and the active-row accumulator starts empty at this split point.
+      // land on the new one. When text streamed before the steer, the frozen
+      // copy keeps that segment's activity on the pre-split row and the
+      // accumulator restarts empty for the continuation. When nothing had
+      // streamed, the empty row was deleted and there is no frozen copy in
+      // play: keep the accumulators so the continuation row keeps the tool
+      // traces and reasoning that ran before the steer.
       if (persistTimeout) {
         clearTimeout(persistTimeout);
         persistTimeout = null;
@@ -2818,8 +2828,8 @@ export async function executeClaimedAgentRun(
       }
       pendingSnapshotStatus = null;
       pendingSnapshotError = null;
-      if (continuationRow) {
-        if (preSplitText.trim()) contextCompactions.length = 0;
+      if (continuationRow && hasPreSplitText) {
+        contextCompactions.length = 0;
         toolExecutions.length = 0;
         toolRunAnchors.clear();
         reasoning.length = 0;
@@ -2828,6 +2838,10 @@ export async function executeClaimedAgentRun(
         memoryEvents.length = 0;
         promptArtifacts.length = 0;
         todoList.length = 0;
+      }
+      if (continuationRow) {
+        // The pre-split text belongs to the finished (or deleted) row, so the
+        // continuation starts after it either way.
         assistantSplitCharOffset += preSplitText.length;
         assistantText = "";
       }

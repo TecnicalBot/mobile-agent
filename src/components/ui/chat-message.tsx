@@ -161,6 +161,7 @@ import type {
   WorkspaceFile,
 } from "@/core/types/app-state";
 import { downloadText } from "@/core/services/download-service";
+import { resolveToolMediaUri } from "@/core/services/tool-media";
 import { cn } from "@/core/utils";
 import { useTheme } from "@/hooks/use-theme";
 import { registerChatMarkdownRules } from "@/modules/chat/markdown-rules";
@@ -491,7 +492,8 @@ function MarkdownImage({ alt, uri }: { alt: string; uri: string }) {
       const file = workspaceFileFromUrl(uri, workspaceFiles);
       if (file) return resolveWorkspaceFile(file.relativePath).uri;
     }
-    return uri;
+    // Tool results keep only a relative reference; the file lives in the app.
+    return resolveToolMediaUri(uri);
   }, [uri, workspaceFiles]);
   // Seed from the session cache when this uri was already decoded once, so a
   // recycled row starts at the real height instead of the 16:9 guess.
@@ -2927,7 +2929,51 @@ const ToolTraceDetail = memo(function ToolTraceDetail({
   );
 });
 
-function toolTraceTitle(record: ToolExecutionRecord, streaming: boolean) {
+/** `https://www.google.com/search?q=x` → `google.com/search`. */
+function compactTraceObject(object: string) {
+  const host = linkHost(object);
+  if (!host) {
+    return object;
+  }
+
+  const path = object.replace(/^https?:\/\/[^/?#]+/i, "").split(/[?#]/)[0];
+  return path && path !== "/" ? `${host}${path}` : host;
+}
+
+/**
+ * The human title a tool recorded for its result (a page title, a document
+ * name…). More telling than the raw input, e.g. the page a browser opened.
+ */
+function toolTraceResultTitle(record: ToolExecutionRecord): string | null {
+  const data = record.outputData;
+  if (data && typeof data === "object" && !Array.isArray(data)) {
+    const title = (data as Record<string, unknown>).title;
+    if (typeof title === "string" && title.trim()) {
+      return title.trim();
+    }
+  }
+
+  return record.preview?.title?.trim() || null;
+}
+
+function toolTraceObject(record: ToolExecutionRecord): string | null {
+  return (
+    toolTraceResultTitle(record) ??
+    toolObjectLabel(record.inputSummary) ??
+    toolObjectLabel(record.outputSummary)
+  );
+}
+
+function toolTraceTitle(record: ToolExecutionRecord, streaming: boolean, nested = false) {
+  // Inside a same-tool group the group row already names the tool ("Read 4
+  // files"), so each child only names what it acted on.
+  if (nested && record.status === "completed") {
+    const object = toolTraceObject(record);
+    if (object) {
+      return compactTraceObject(object);
+    }
+  }
+
   if (record.subagent) {
     const { agentName, description } = record.subagent;
     const prefix =
@@ -2950,15 +2996,16 @@ function toolTraceTitle(record: ToolExecutionRecord, streaming: boolean) {
       : formatToolName(record.toolName);
   }
 
-  const object = record.preview?.title ?? toolObjectLabel(record.inputSummary) ?? toolObjectLabel(record.outputSummary);
+  const object = toolTraceObject(record);
+  const compact = object ? compactTraceObject(object) : null;
   const verb = toolTraceVerb(record.toolName);
 
   if (verb === "Used") {
-    return object ? `Used ${formatToolName(record.toolName)} on ${object}` : `Ran ${formatToolName(record.toolName)}`;
+    return compact ? `Used ${formatToolName(record.toolName)} on ${compact}` : `Ran ${formatToolName(record.toolName)}`;
   }
 
   // No object to point at: the verb just repeats the tool name ("Read — Read").
-  return object ? `${verb} ${object}` : formatToolName(record.toolName);
+  return compact ? `${verb} ${compact}` : formatToolName(record.toolName);
 }
 
 type ToolTraceRowProps = {
@@ -3089,8 +3136,11 @@ function ToolTraceRow({
       <TraceTitle
         className={status === "error" ? undefined : "text-muted-foreground dark:text-muted-foreground-dark"}
       >
-        {toolTraceTitle(record, streaming)}
+        {toolTraceTitle(record, streaming, nested)}
       </TraceTitle>
+      {gapLabel && !running ? (
+        <TraceDescription className="shrink-0 font-mono">{gapLabel}</TraceDescription>
+      ) : null}
       {record.diffStat ? (
         <TraceDescription className="font-mono">
           {record.diffStat}
@@ -3108,15 +3158,22 @@ function ToolTraceRow({
       <TraceCollapsible onOpenChange={onExpandedChange} open={expanded ?? running}>
         <TraceCollapsibleTrigger
           accessibilityHint={nested ? "Shows this tool's result" : undefined}
-          showChevron={!nested}
+          // Every expandable row shows its chevron — including the children of
+          // a group, so a nested line still reads as a toggle. A running call
+          // has nothing to open yet, so its chevron waits for the result.
+          showChevron={!running}
         >
           {line}
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent>
           <View
             className={cn(
-              "ml-sp-2 gap-sp-1.5 pl-sp-3",
-              nested ? undefined : "border-l border-border dark:border-border-dark",
+              "gap-sp-1.5",
+              // A nested row's title is already indented under the group rail,
+              // so its detail starts at that same title, not one step further.
+              nested
+                ? undefined
+                : "ml-sp-2 border-l border-border pl-sp-3 dark:border-border-dark",
             )}
           >
             <ToolTraceDetail
@@ -3130,11 +3187,6 @@ function ToolTraceRow({
                 className="font-mono text-xs text-destructive dark:text-destructive-dark"
               >
                 {record.error}
-              </Text>
-            ) : null}
-            {gapLabel && record.status !== "running" ? (
-              <Text className="mt-sp-1 font-mono text-xs text-muted-foreground dark:text-muted-foreground-dark">
-                {`Completed in ${gapLabel}`}
               </Text>
             ) : null}
           </View>

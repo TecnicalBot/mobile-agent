@@ -18,6 +18,7 @@ export const Colors: {
     syntaxOperator: string;
     syntaxRegex: string;
     syntaxString: string;
+    link: string;
     destructive: string;
     destructiveForeground: string;
   };
@@ -40,6 +41,7 @@ export const Colors: {
     syntaxOperator: string;
     syntaxRegex: string;
     syntaxString: string;
+    link: string;
     destructive: string;
     destructiveForeground: string;
   };

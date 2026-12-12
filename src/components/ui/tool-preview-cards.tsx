@@ -105,7 +105,10 @@ function Card({
   return (
     <View
       className={cn(
-        "gap-sp-2 rounded-xl border border-border bg-card px-sp-3 py-sp-3 dark:border-border-dark dark:bg-card-dark",
+        // No border: this card sits inside an expanded trace row, and a
+        // bordered box there reads as a box inside a box. A quiet fill is
+        // enough to group its rows.
+        "gap-sp-2 rounded-xl bg-card px-sp-3 py-sp-3 dark:bg-card-dark",
         className,
       )}
     >

@@ -21,7 +21,6 @@ import {
   Download,
   Eye,
   Globe,
-  Loader,
   ListTodo,
   Pencil,
   Play,
@@ -1461,37 +1460,6 @@ function getTableColumnCount(node: ASTNode): number {
   return 0;
 }
 
-function SpinningLoader({ color, size }: { color: string; size: number }) {
-  const reduceMotion = useReducedMotion();
-  const rotation = useSharedValue(0);
-
-  useEffect(() => {
-    if (reduceMotion) {
-      return;
-    }
-
-    rotation.value = withRepeat(
-      withTiming(360, { duration: 1000, easing: Easing.linear }),
-      -1,
-      false,
-    );
-
-    return () => {
-      cancelAnimation(rotation);
-    };
-  }, [rotation, reduceMotion]);
-
-  const animatedStyle = useAnimatedStyle(() => ({
-    transform: [{ rotate: `${rotation.value}deg` }],
-  }));
-
-  return (
-    <Animated.View style={[{ marginTop: 1 }, animatedStyle]}>
-      <Loader color={color} size={size} />
-    </Animated.View>
-  );
-}
-
 export const ChatMessage = memo(function ChatMessage(props: ChatMessageProps) {
   // Defer text AND its trace offsets together. Keep the expensive subtree behind
   // a memo boundary so urgent token updates can yield to typing and scrolling.
@@ -2172,8 +2140,9 @@ const ChatMessageContent = memo(function ChatMessageContent({
                                   className="flex-row items-start gap-sp-2"
                                 >
                                   {task.status === "in_progress" ? (
-                                    <SpinningLoader
+                                    <Loading
                                       color={theme.textSecondary}
+                                      label={null}
                                       size={16}
                                     />
                                   ) : (
@@ -3106,7 +3075,11 @@ function ToolTraceRow({
       {nested && !running ? null : (
         <TraceIcon>
           {running ? (
-            <SpinningLoader color={theme.textSecondary} size={16} />
+            <Loading
+              color={theme.textSecondary}
+              label={null}
+              size={16}
+            />
           ) : (
             /* eslint-disable-next-line react-hooks/static-components -- stable module-level lucide icon, no internal hooks */
             <Icon color={theme.textSecondary} size={16} />

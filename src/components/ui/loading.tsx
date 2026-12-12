@@ -20,7 +20,8 @@ const GRID_PERIMETER_STEPS = [0, 1, 2, 7, null, 3, 6, 5, 4] as const;
 export type LoadingIndicatorProps = ComponentPropsWithoutRef<typeof View> & {
   className?: string;
   iconClassName?: string;
-  label?: string;
+  /** Pass `null` for the bare indicator, e.g. next to a title that already says what runs. */
+  label?: string | null;
   size?: number;
   color?: string;
 };
@@ -70,7 +71,7 @@ export const Loading = forwardRef<
     return (
       <View
         ref={ref}
-        accessibilityLabel={accessibilityLabel ?? label}
+        accessibilityLabel={accessibilityLabel ?? label ?? "Loading"}
         accessibilityLiveRegion="polite"
         accessibilityRole="progressbar"
         className={cn("flex-row items-center gap-sp-2", className)}
@@ -92,12 +93,14 @@ export const Loading = forwardRef<
             />
           ))}
         </View>
-        <Text
-          className="font-mono text-sm font-semibold"
-          style={{ color: indicatorColor }}
-        >
-          {label}
-        </Text>
+        {label ? (
+          <Text
+            className="font-mono text-sm font-semibold"
+            style={{ color: indicatorColor }}
+          >
+            {label}
+          </Text>
+        ) : null}
       </View>
     );
   },

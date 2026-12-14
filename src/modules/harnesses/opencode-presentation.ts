@@ -213,25 +213,30 @@ type PresentedMessageCache = {
 
 /** Rough retained size of a presented row, in JS string characters. */
 function presentedMessageSize(message: StoredMessage): number {
-  let size = message.content.length + (message.error?.length ?? 0);
+  const textLength = (value: unknown) =>
+    typeof value === "string" ? value.length : 0;
+
+  let size = message.content.length + textLength(message.error);
   for (const record of message.metadata?.toolExecutions ?? []) {
+    // Old or partially persisted records can miss optional strings. A crash
+    // here would take down the whole chat list, so measure defensively.
     size +=
-      record.inputSummary.length +
-      (record.outputSummary?.length ?? 0) +
-      (record.error?.length ?? 0) +
-      (record.diff?.length ?? 0) +
-      (record.termux?.command.length ?? 0) +
-      (record.termux?.output?.length ?? 0);
+      textLength(record.inputSummary) +
+      textLength(record.outputSummary) +
+      textLength(record.error) +
+      textLength(record.diff) +
+      textLength(record.termux?.command) +
+      textLength(record.termux?.output);
     const preview = record.preview;
     if (preview) {
-      size += (preview.text?.length ?? 0) + (preview.uri?.length ?? 0);
+      size += textLength(preview.text) + textLength(preview.uri);
       for (const image of preview.images ?? []) {
-        size += image.uri.length + image.title.length;
+        size += textLength(image?.uri) + textLength(image?.title);
       }
     }
   }
   for (const block of message.metadata?.reasoning ?? []) {
-    size += block.text.length;
+    size += textLength(block?.text);
   }
   return size;
 }

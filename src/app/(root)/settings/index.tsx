@@ -952,6 +952,11 @@ export default function SettingsScreen() {
 
       <Card className="overflow-hidden">
         <SettingsLinkRow
+          label="Diagnostics"
+          onPress={() => router.push("/settings/diagnostics" as never)}
+        />
+        <Separator />
+        <SettingsLinkRow
           label="App Update"
           value={
             installing

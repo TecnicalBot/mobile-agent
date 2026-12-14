@@ -41,6 +41,7 @@ import {
     prepareRunNotificationsAsync,
 } from "@/modules/notifications/run-notifications";
 import { announceAsync } from "@/modules/notifications/announcements";
+import { mergeHarnessMetadata } from "@/modules/harnesses/metadata-merge";
 import {
     setBackgroundAgentNotificationState,
     stopBackgroundAgent,
@@ -3963,20 +3964,28 @@ export function AppStateProvider({ children }: AppStateProviderProps) {
                     continue;
                 }
 
+                // A harness snapshot can omit tool parts it has already
+                // pruned. Merge the trace the phone already saved instead of
+                // letting the remote copy erase it.
+                const metadata = mergeHarnessMetadata(
+                    current.metadata,
+                    message.metadata,
+                );
+
                 const changed =
                     current.content !== message.content ||
                     current.error !== message.error ||
                     current.status !== message.status ||
                     current.sequence !== sequence ||
                     JSON.stringify(current.metadata ?? null) !==
-                        JSON.stringify(message.metadata ?? null);
+                        JSON.stringify(metadata ?? null);
 
                 if (changed) {
                     await repositories.messageRepository.updateContent({
                         id: message.id,
                         content: message.content,
                         error: message.error,
-                        metadata: message.metadata,
+                        metadata,
                         sequence,
                         status: message.status,
                     });

@@ -188,10 +188,10 @@ describe("convertStoredMessagesToModelMessages media passthrough", () => {
     expect(JSON.stringify(result.messages)).toContain("reuse prior conversation evidence");
   });
 
-  it("shares the byte budget across chat history", async () => {
+  it("keeps the byte budget within the newest media turn", async () => {
     const files = images(3, 10 * 1024 * 1024);
     const result = await convertStoredMessagesToModelMessages({
-      messages: files.map((file, index) => ({ ...userMessage([file.id]), id: `message-${index}` })),
+      messages: [{ ...userMessage(files.map((file) => file.id)) }],
       supportsImageInput: true,
       supportsAudioInput: true,
       supportsVideoInput: true,
@@ -199,6 +199,38 @@ describe("convertStoredMessagesToModelMessages media passthrough", () => {
     });
     expect(mocks.read).toHaveBeenCalledTimes(2);
     expect(result.unsupportedAttachments).toEqual([files[2]]);
+  });
+
+  it("does not replay attachments from earlier turns", async () => {
+    const files = images(3, 1024 * 1024);
+    const messages = files.map((file, index) => ({
+      ...userMessage([file.id]),
+      content: `turn ${index + 1}`,
+      id: `message-${index}`,
+      sequence: index * 2 + 1,
+    }));
+    const result = await convertStoredMessagesToModelMessages({
+      messages,
+      supportsImageInput: true,
+      supportsAudioInput: true,
+      supportsVideoInput: true,
+      workspaceFilesById: new Map(files.map((file) => [file.id, file])),
+    });
+
+    // Only the newest turn's original is read.
+    expect(mocks.read).toHaveBeenCalledTimes(1);
+    expect(mocks.read).toHaveBeenCalledWith(
+      "file:///document/mobile-agent/workspace/image-2.jpg",
+    );
+    expect(result.unsupportedAttachments).toEqual([]);
+
+    const older = result.messages[0] as { content: unknown };
+    const newest = result.messages.at(-1) as { content: unknown };
+    expect(JSON.stringify(older)).not.toContain('"type":"file"');
+    expect(JSON.stringify(newest)).toContain('"type":"file"');
+    expect(JSON.stringify(newest)).toContain(
+      "2 attachment(s) from earlier turns were not resent",
+    );
   });
 
   it("uses on-disk size instead of trusting stale workspace metadata", async () => {

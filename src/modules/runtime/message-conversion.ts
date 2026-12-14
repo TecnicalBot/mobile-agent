@@ -108,6 +108,14 @@ async function buildWorkspaceMediaParts(
  */
 export const MAX_DIRECT_MEDIA_BYTES = 25 * 1024 * 1024;
 export const MAX_REQUEST_MEDIA_PARTS = 20;
+/**
+ * Only the newest turn that carries media is inlined. Re-reading every photo
+ * from the chat history on each request was the memory peak that killed the
+ * app on a long, media-heavy chat, and it also burned tokens on files the
+ * model had already seen. Older attachments stay in the workspace for the file
+ * tools.
+ */
+export const MAX_INLINE_MEDIA_TURNS = 1;
 
 function parseStoredContent(
   message: StoredMessage,
@@ -172,12 +180,27 @@ export async function convertStoredMessagesToModelMessages(input: {
   // alone does not protect the mobile heap when history contains many files.
   const budget = { bytes: MAX_DIRECT_MEDIA_BYTES, parts: MAX_REQUEST_MEDIA_PARTS };
 
-  for (const message of applyStoredCompaction(input.messages).filter(
+  const history = applyStoredCompaction(input.messages).filter(
     (item): item is StoredMessage & { role: MessageRole } =>
       item.role === "assistant" ||
       item.role === "system" ||
       item.role === "user",
-  )) {
+  );
+  const mediaTurns = history.flatMap((message, index) =>
+    message.role === "user" &&
+    (message.metadata?.selectedFileIds?.length ?? 0) > 0
+      ? [index]
+      : [],
+  );
+  // Keep bytes for the newest media turn only. Earlier turns stay in the
+  // workspace and are described in one note appended below.
+  const inlineMediaFrom =
+    mediaTurns.length > MAX_INLINE_MEDIA_TURNS
+      ? mediaTurns[mediaTurns.length - MAX_INLINE_MEDIA_TURNS]
+      : 0;
+  let omittedHistoryAttachments = 0;
+
+  for (const [index, message] of history.entries()) {
     const parsedContent = parseStoredContent(message);
 
     if (message.role === "assistant") {
@@ -209,6 +232,17 @@ export async function convertStoredMessagesToModelMessages(input: {
     const videoFiles = binaryFiles.filter((file) =>
       isVideoMimeType(file.mimeType),
     );
+
+    const mediaCount =
+      imageFiles.length + audioFiles.length + videoFiles.length;
+    if (mediaCount > 0 && index < inlineMediaFrom) {
+      omittedHistoryAttachments += mediaCount;
+      converted.push({
+        role: message.role,
+        content: parsedContent,
+      } as ModelMessage);
+      continue;
+    }
 
     if (
       imageFiles.length === 0 &&
@@ -281,9 +315,39 @@ export async function convertStoredMessagesToModelMessages(input: {
     } as ModelMessage);
   }
 
+  if (omittedHistoryAttachments > 0) {
+    appendNoteToLastUserMessage(
+      converted,
+      `${omittedHistoryAttachments} attachment(s) from earlier turns were not resent as direct media, to keep this request within the phone's memory limit. They still exist in the workspace; reuse prior conversation evidence, and inspect them with the file tools only if the current request needs them.`,
+    );
+  }
+
   return {
     messages: converted,
     unsupportedAttachments,
     memoryLimitedAttachments,
   };
+}
+
+/** Attach a note to the newest user turn without adding a fake message. */
+function appendNoteToLastUserMessage(messages: ModelMessage[], note: string) {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message.role !== "user") continue;
+
+    if (typeof message.content === "string") {
+      messages[index] = {
+        ...message,
+        content: message.content.trim()
+          ? `${message.content}\n\n${note}`
+          : note,
+      } as ModelMessage;
+    } else if (Array.isArray(message.content)) {
+      messages[index] = {
+        ...message,
+        content: [...message.content, { type: "text", text: note }],
+      } as ModelMessage;
+    }
+    return;
+  }
 }

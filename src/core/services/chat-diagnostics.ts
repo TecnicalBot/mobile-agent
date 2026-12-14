@@ -42,3 +42,15 @@ export async function appendChatRenderError(payload: ChatRenderErrorPayload) {
     console.error("chat-diagnostics: failed to persist render error", error);
   }
 }
+
+/** Raw JSON-lines render-error log, newest last. Empty when none happened. */
+export async function readChatRenderErrors(): Promise<string> {
+  try {
+    const file = getChatRenderErrorsFile();
+    if (!file.exists) return "";
+    return await file.text();
+  } catch (error) {
+    console.error("chat-diagnostics: failed to read render errors", error);
+    return "";
+  }
+}

@@ -81,6 +81,23 @@ export function writeCrashEntry(entry: CrashEntry) {
   }
 }
 
+/** Raw JSON-lines crash log, newest last. Empty when nothing was recorded. */
+export async function readCrashLog(): Promise<string> {
+  try {
+    const file = getCrashLogFile();
+    if (!file.exists) return "";
+    return await file.text();
+  } catch (cause) {
+    console.error("crash-log: failed to read entries", cause);
+    return "";
+  }
+}
+
+/** Where the crash log lives, so a report can point at the file. */
+export function crashLogPath(): string {
+  return getCrashLogFile().uri;
+}
+
 type ReactNativeErrorUtils = {
   getGlobalHandler?: () => ((error: unknown, isFatal?: boolean) => void) | undefined;
   setGlobalHandler?: (

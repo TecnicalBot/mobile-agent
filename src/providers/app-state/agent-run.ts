@@ -194,6 +194,7 @@ import {
   upsertMessages,
 } from "./helpers";
 import { isUiProjectionFailure, type RunUiPublisher } from "./run-ui-publisher";
+import { carryActiveSteps, detachActiveSteps } from "./steer-split";
 
 const FOLDER_BOUND_TOOL_NAMES = new Set([
   "createDirectory",
@@ -2725,9 +2726,19 @@ export async function executeClaimedAgentRun(
       // arrays by reference, and those are reset below for the
       // continuation row.
       const liveSplitMetadata = buildLiveAssistantMetadata();
-      const splitMetadata = liveSplitMetadata
+      const liveSplitCopy = liveSplitMetadata
         ? (JSON.parse(JSON.stringify(liveSplitMetadata)) as MessageMetadata)
         : null;
+      // Only the finished pre-steer segment drops in-flight steps and the live
+      // todo list; the continuation seed below keeps the full snapshot.
+      const splitSnapshot = detachActiveSteps(liveSplitCopy);
+      const splitMetadata = splitSnapshot.frozen;
+      // These logs are append-only. Remember where each one was when the split
+      // began so entries recorded while the split awaits its writes land on
+      // the continuation row instead of being wiped with the accumulators.
+      const splitTimelineLength = executionTimeline.length;
+      const splitMemoryLength = memoryEvents.length;
+      const splitArtifactLength = promptArtifacts.length;
       if (hasPreSplitText) {
         try {
           await repositories.messageRepository.updateContent({
@@ -2792,7 +2803,7 @@ export async function executeClaimedAgentRun(
           // deleted, so the activity captured so far (tool traces, reasoning,
           // timeline) only exists in this run's closures. Seed it onto the
           // continuation row so it is visible and durable immediately.
-          ...(hasPreSplitText ? {} : { metadata: splitMetadata }),
+          ...(hasPreSplitText ? {} : { metadata: liveSplitCopy }),
           role: "assistant",
           sequence: await repositories.messageRepository.getNextSequence(
             conversation.id,
@@ -2814,10 +2825,10 @@ export async function executeClaimedAgentRun(
       // Pending debounced writes for the old row are dropped so they cannot
       // land on the new one. When text streamed before the steer, the frozen
       // copy keeps that segment's activity on the pre-split row and the
-      // accumulator restarts empty for the continuation. When nothing had
-      // streamed, the empty row was deleted and there is no frozen copy in
-      // play: keep the accumulators so the continuation row keeps the tool
-      // traces and reasoning that ran before the steer.
+      // accumulator restarts for the continuation. When nothing had streamed,
+      // the empty row was deleted and there is no frozen copy in play: keep
+      // the accumulators so the continuation row keeps the tool traces and
+      // reasoning that ran before the steer.
       if (persistTimeout) {
         clearTimeout(persistTimeout);
         persistTimeout = null;
@@ -2829,21 +2840,69 @@ export async function executeClaimedAgentRun(
       pendingSnapshotStatus = null;
       pendingSnapshotError = null;
       if (continuationRow && hasPreSplitText) {
+        // Everything already frozen onto the pre-split segment is dropped from
+        // the continuation (it renders at its original position). Steps that
+        // were still running — and anything recorded while the split awaited
+        // its database writes — stay live for the continuation, otherwise the
+        // trace freezes mid-step or disappears with the reset.
+        const continuationTools = carryActiveSteps(
+          toolExecutions,
+          splitMetadata?.toolExecutions,
+          splitSnapshot.carriedToolIds,
+        );
+        const continuationReasoning = carryActiveSteps(
+          reasoning,
+          splitMetadata?.reasoning,
+          splitSnapshot.carriedReasoningIds,
+        );
+        const lateTimeline = executionTimeline.slice(splitTimelineLength);
+        const lateMemory = memoryEvents.slice(splitMemoryLength);
+        const lateArtifacts = promptArtifacts.slice(splitArtifactLength);
+        const continuationToolIDs = new Set(
+          continuationTools.flatMap((record) =>
+            record.id ? [record.id] : [],
+          ),
+        );
+        for (const executionId of [...toolRunAnchors.keys()]) {
+          if (!continuationToolIDs.has(executionId)) {
+            toolRunAnchors.delete(executionId);
+          }
+        }
         contextCompactions.length = 0;
         toolExecutions.length = 0;
-        toolRunAnchors.clear();
+        toolExecutions.push(...continuationTools);
         reasoning.length = 0;
-        activeReasoning.clear();
+        reasoning.push(...continuationReasoning);
         executionTimeline.length = 0;
+        executionTimeline.push(...lateTimeline);
         memoryEvents.length = 0;
+        memoryEvents.push(...lateMemory);
         promptArtifacts.length = 0;
-        todoList.length = 0;
+        promptArtifacts.push(...lateArtifacts);
       }
       if (continuationRow) {
         // The pre-split text belongs to the finished (or deleted) row, so the
         // continuation starts after it either way.
         assistantSplitCharOffset += preSplitText.length;
         assistantText = "";
+        // Anchors recorded before the reset point into the finished segment's
+        // text. Rebase the steps that stay with the continuation so their
+        // trace rows render at the top of the new segment instead of past its
+        // end (or, for a step that started before the steer, nowhere at all).
+        for (const [executionId, offset] of toolRunAnchors) {
+          toolRunAnchors.set(
+            executionId,
+            Math.max(0, offset - preSplitText.length),
+          );
+        }
+        for (const block of reasoning) {
+          if (block.textOffset !== undefined) {
+            block.textOffset = Math.max(
+              0,
+              block.textOffset - preSplitText.length,
+            );
+          }
+        }
       }
 
       if (deliveredMessages.length > 0 || continuationRow) {

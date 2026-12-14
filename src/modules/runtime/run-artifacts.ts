@@ -13,13 +13,41 @@ function formatTimestamp(value: string) {
   return value.replace(/[:.]/g, "-");
 }
 
+/**
+ * Artifacts are a readable copy of what the model was sent. Binary payloads
+ * must never be serialized into them: `JSON.stringify` expands a typed array
+ * into one property per byte, so a 25 MB attachment became a ~370 MB string
+ * and killed the app at the moment a media prompt was sent.
+ */
+const MAX_ARTIFACT_STRING_CHARS = 20_000;
+
+function serializeArtifactValue(_key: string, value: unknown) {
+  if (value instanceof ArrayBuffer) {
+    return `[binary data omitted: ${value.byteLength} bytes]`;
+  }
+  if (ArrayBuffer.isView(value)) {
+    return `[binary data omitted: ${value.byteLength} bytes]`;
+  }
+  if (
+    typeof value === "string" &&
+    value.length > MAX_ARTIFACT_STRING_CHARS
+  ) {
+    return `${value.slice(0, MAX_ARTIFACT_STRING_CHARS)}\n… [truncated ${
+      value.length - MAX_ARTIFACT_STRING_CHARS
+    } characters]`;
+  }
+  return value;
+}
+
 function serializeMessageContent(content: ModelMessage["content"]) {
   if (typeof content === "string") {
-    return content;
+    return content.length > MAX_ARTIFACT_STRING_CHARS
+      ? serializeArtifactValue("", content)
+      : content;
   }
 
   try {
-    return JSON.stringify(content, null, 2);
+    return JSON.stringify(content, serializeArtifactValue, 2);
   } catch {
     return String(content);
   }

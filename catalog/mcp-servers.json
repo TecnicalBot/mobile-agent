@@ -2,6 +2,16 @@
   "version": 1,
   "servers": [
     {
+      "id": "composio",
+      "label": "Composio",
+      "description": "Connect Gmail, Slack, GitHub, Notion, Google Calendar, and other supported apps via Composio. Discover and authorize apps on demand.",
+      "url": "https://connect.composio.dev/mcp",
+      "transport": "http",
+      "authMode": "oauth",
+      "oauthAllowedAuthOrigin": "https://connect.composio.dev",
+      "oauthScopes": "openid profile email offline_access"
+    },
+    {
       "id": "notion",
       "label": "Notion",
       "description": "Search, read, and update pages in your Notion workspace.",

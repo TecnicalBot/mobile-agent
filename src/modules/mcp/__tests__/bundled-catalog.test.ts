@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import bundledCatalog from "../../../../catalog/mcp-servers.json";
 import { fetchMcpServerCatalog, parseMcpServerCatalog } from "../catalog";
+import { COMPOSIO_MCP_URL } from "../composio";
 
 const PUBLIC_SERVERS = [
   { id: "deepwiki", url: "https://mcp.deepwiki.com/mcp" },
@@ -17,6 +18,29 @@ it("bundled MCP catalog parses without dropping entries", () => {
   const presets = parseMcpServerCatalog(bundledCatalog);
 
   expect(presets).toHaveLength(bundledCatalog.servers.length);
+});
+
+it("offers Composio as one opt-in, direct-OAuth connection for supported apps", () => {
+  const presets = parseMcpServerCatalog(bundledCatalog);
+  const preset = presets.find((server) => server.id === "composio");
+
+  expect(preset).toMatchObject({
+    label: "Composio",
+    url: COMPOSIO_MCP_URL,
+    authMode: "oauth",
+    defaultInstalled: false,
+    transport: "http",
+    oauthMode: null,
+    oauthAllowedAuthOrigin: "https://connect.composio.dev",
+    oauthScopes: "openid profile email offline_access",
+    oauthClientId: null,
+    headerTemplate: null,
+  });
+  expect(preset?.description).toContain("other supported apps");
+  expect(presets.filter((server) => server.url === COMPOSIO_MCP_URL)).toHaveLength(1);
+  expect(presets.find((server) => server.id === "notion")?.url).toBe(
+    "https://mcp.notion.com/mcp",
+  );
 });
 
 it.each(PUBLIC_SERVERS)("$id is an opt-in public HTTP server", ({ id, url }) => {
@@ -67,6 +91,9 @@ it.each(["offline", "invalid catalog"])(
     const result = await fetchMcpServerCatalog();
 
     expect(result.source).toBe("bundled");
+    expect(result.presets.find((server) => server.id === "composio")?.url).toBe(
+      COMPOSIO_MCP_URL,
+    );
     for (const { id } of PUBLIC_SERVERS) {
       expect(result.presets.some((server) => server.id === id)).toBe(true);
     }

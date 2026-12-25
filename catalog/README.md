@@ -84,6 +84,30 @@ Each server supports these fields:
 Never add API keys, access tokens, client secrets, or private headers to this
 file. User credentials remain in the app's secure on-device secret store.
 
+### Composio
+
+The opt-in **Composio** preset uses the shared consumer endpoint,
+`https://connect.composio.dev/mcp`, with direct OAuth discovery and the user's own
+Composio sign-in. It does not use our MCP OAuth proxy, an embedded project API
+key, or a Gmail-only session. Existing direct MCP presets remain available.
+
+One Composio connection discovers tools for supported apps and supplies
+authorization links when another app is needed. Adding the MCP does not mean
+every upstream app is connected. Apps already authorized in the user's Composio
+workspace may also be available. Users review permissions with each provider;
+capabilities, pricing, and availability are controlled by Composio.
+
+Composio appears as a normal MCP catalog row with the same **Set up** action as
+other servers, not a separate tab or featured section. The connection dialog
+shows **Connect with Composio**, a third-party data-handling disclosure, and
+privacy/terms links. Connected servers retain **via Composio** labeling. **Manage apps in
+Composio** opens its dashboard. Clearing local credentials or removing the MCP
+does not revoke upstream app grants; disconnect/revoke those in Composio or the
+provider's account settings. In Plan mode only Composio catalog/schema discovery
+is exposed, not its execution, connection-management, or remote-code routers.
+
+See [Composio Connect](https://docs.composio.dev/docs/composio-connect).
+
 ## On-device model catalog
 
 The app fetches `on-device-models.json` from the `main` branch at runtime,

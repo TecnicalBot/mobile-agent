@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Text, View } from "react-native";
 
 import { McpScreenHeader } from "@/components/settings/mcp/screen-header";
+import { ComposioConnectDrawer } from "@/components/settings/mcp/composio-connect-drawer";
 import { McpServerRow } from "@/components/settings/mcp/server-row";
 import { McpServerForm } from "@/components/settings/mcp/mcp-server-form";
 import { Container } from "@/components/shared/container";
@@ -16,6 +17,7 @@ import { useAppState } from "@/hooks/use-app-state";
 import { useConfig } from "@/hooks/use-config";
 import { useTheme } from "@/hooks/use-theme";
 import { isMcpOAuthCanceledError } from "@/modules/mcp/oauth";
+import { isComposioMcpUrl } from "@/modules/mcp/composio";
 
 export default function ConnectedMcpServersScreen() {
   const router = useRouter();
@@ -33,6 +35,7 @@ export default function ConnectedMcpServersScreen() {
   const [error, setError] = useState<string | null>(null);
   const [setupDrawerOpen, setSetupDrawerOpen] = useState(false);
   const [editServerId, setEditServerId] = useState<string | null>(null);
+  const [composioServerId, setComposioServerId] = useState<string | null>(null);
 
   const runAction = async (key: string, action: () => Promise<void>) => {
     setBusyKey(key);
@@ -40,13 +43,15 @@ export default function ConnectedMcpServersScreen() {
 
     try {
       await action();
+      return true;
     } catch (actionError) {
-      if (isMcpOAuthCanceledError(actionError)) return;
+      if (isMcpOAuthCanceledError(actionError)) return false;
       setError(
         actionError instanceof Error
           ? actionError.message
           : "MCP action failed.",
       );
+      return false;
     } finally {
       setBusyKey(null);
     }
@@ -114,11 +119,16 @@ export default function ConnectedMcpServersScreen() {
                       await clearMcpServerCredentials(server.id);
                     })
                   }
-                  onConnectOAuth={() =>
-                    runAction(`oauth:${server.id}`, async () => {
-                      await connectMcpServerOAuth(server.id);
-                    })
-                  }
+                  onConnectOAuth={() => {
+                    if (isComposioMcpUrl(server.url)) {
+                      setError(null);
+                      setComposioServerId(server.id);
+                    } else {
+                      void runAction(`oauth:${server.id}`, async () => {
+                        await connectMcpServerOAuth(server.id);
+                      });
+                    }
+                  }}
                   onDelete={() =>
                     runAction(`delete:${server.id}`, async () => {
                       await deleteMcpServer(server.id);
@@ -156,6 +166,24 @@ export default function ConnectedMcpServersScreen() {
           {error}
         </Text>
       ) : null}
+
+      <ComposioConnectDrawer
+        busy={busyKey !== null}
+        error={error}
+        onConnect={() => {
+          if (!composioServerId) return;
+          const serverId = composioServerId;
+          void runAction(`oauth:${serverId}`, async () => {
+            await connectMcpServerOAuth(serverId);
+          }).then((connected) => {
+            if (connected) setComposioServerId(null);
+          });
+        }}
+        onOpenChange={(open) => {
+          if (!open) setComposioServerId(null);
+        }}
+        open={composioServerId !== null}
+      />
 
       <Drawer onOpenChange={setSetupDrawerOpen} open={setupDrawerOpen}>
         <DrawerContent showCloseButton showHandle>

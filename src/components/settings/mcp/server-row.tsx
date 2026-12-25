@@ -1,4 +1,6 @@
 import { KeyRound, RefreshCw, Trash2 } from "lucide-react-native";
+import * as WebBrowser from "expo-web-browser";
+import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 
 import { Badge } from "@/components/ui/badge";
@@ -7,6 +9,10 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { useTheme } from "@/hooks/use-theme";
 import { cn } from "@/core/utils";
 import type { McpServerConfig } from "@/core/types/app-state";
+import {
+  COMPOSIO_DASHBOARD_URL,
+  isComposioMcpUrl,
+} from "@/modules/mcp/composio";
 
 function formatMcpError(message: string) {
   const withoutMachineCode = message.replace(
@@ -53,6 +59,8 @@ export function McpServerRow({
   server: McpServerConfig;
 }) {
   const theme = useTheme();
+  const composio = isComposioMcpUrl(server.url);
+  const [linkError, setLinkError] = useState<string | null>(null);
   const statusText =
     server.lastStatus === "connected"
       ? `${server.toolCount ?? 0} tools`
@@ -73,7 +81,11 @@ export function McpServerRow({
             <Text className="min-w-0 flex-1 font-sans text-base font-semibold text-foreground dark:text-foreground-dark">
               {server.label}
             </Text>
-            {server.oauthMode === "proxy" ? (
+            {composio ? (
+              <Badge textClassName="text-xs" variant="secondary">
+                via Composio
+              </Badge>
+            ) : server.oauthMode === "proxy" ? (
               <Badge textClassName="text-xs" variant="secondary">
                 Managed
               </Badge>
@@ -99,6 +111,18 @@ export function McpServerRow({
           <Checkbox checked={server.enabled} onCheckedChange={() => {}} />
         </View>
       </Pressable>
+      {composio ? (
+        <Text className="font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark">
+          Ask the agent to connect any supported app via Composio. Clearing local
+          auth or removing this MCP does not disconnect your apps in Composio;
+          manage those connections in the Composio dashboard.
+        </Text>
+      ) : null}
+      {linkError ? (
+        <Text className="font-sans text-sm text-destructive dark:text-destructive-dark">
+          {linkError}
+        </Text>
+      ) : null}
       <View className="flex-row flex-wrap gap-sp-2">
         <Button
           disabled={busyKey === `toggle:${server.id}`}
@@ -125,7 +149,21 @@ export function McpServerRow({
             size="sm"
             variant="outline"
           >
-            OAuth
+            {composio ? "Reconnect with Composio" : "OAuth"}
+          </Button>
+        ) : null}
+        {composio ? (
+          <Button
+            onPress={() => {
+              setLinkError(null);
+              WebBrowser.openBrowserAsync(COMPOSIO_DASHBOARD_URL).catch(() => {
+                setLinkError("Could not open the Composio dashboard.");
+              });
+            }}
+            size="sm"
+            variant="outline"
+          >
+            Manage apps in Composio
           </Button>
         ) : null}
         <Button
@@ -134,7 +172,7 @@ export function McpServerRow({
           size="sm"
           variant="ghost"
         >
-          Clear auth
+          {composio ? "Clear local auth" : "Clear auth"}
         </Button>
         <Button
           leftIcon={<Trash2 color={theme.destructive} size={14} />}
@@ -143,7 +181,7 @@ export function McpServerRow({
           size="sm"
           variant="ghost"
         >
-          Delete
+          {composio ? "Remove MCP" : "Delete"}
         </Button>
       </View>
     </View>

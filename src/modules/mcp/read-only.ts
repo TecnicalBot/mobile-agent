@@ -1,3 +1,5 @@
+import { getComposioToolReadOnly } from "@/modules/mcp/composio";
+
 const READ_ONLY_VERBS = new Set([
   "get",
   "list",
@@ -63,6 +65,9 @@ export function isMcpToolReadOnly(input: {
   name: string;
   annotations?: Record<string, unknown> | null;
 }): boolean {
+  const composioReadOnly = getComposioToolReadOnly(input.name);
+  if (composioReadOnly !== null) return composioReadOnly;
+
   const annotations = input.annotations;
 
   if (annotations && typeof annotations === "object") {

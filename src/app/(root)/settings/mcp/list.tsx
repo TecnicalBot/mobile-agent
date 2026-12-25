@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Text, View } from "react-native";
 
 import { McpScreenHeader } from "@/components/settings/mcp/screen-header";
+import { ComposioConnectDrawer } from "@/components/settings/mcp/composio-connect-drawer";
 import { McpServerForm } from "@/components/settings/mcp/mcp-server-form";
 import { Container } from "@/components/shared/container";
 import { SearchBox } from "@/components/shared/search-box";
@@ -19,6 +20,7 @@ import {
   type McpServerPreset,
 } from "@/modules/mcp/catalog";
 import { isMcpOAuthCanceledError } from "@/modules/mcp/oauth";
+import { isComposioMcpUrl } from "@/modules/mcp/composio";
 
 function normalizeMcpUrl(value: string) {
   try {
@@ -39,6 +41,7 @@ export default function McpCatalogScreen() {
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [catalogPresets, setCatalogPresets] = useState<McpServerPreset[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [composioPreset, setComposioPreset] = useState<McpServerPreset | null>(null);
   const [setupPresetId, setSetupPresetId] = useState<string | null>(null);
   const [setupDrawerOpen, setSetupDrawerOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -106,6 +109,7 @@ export default function McpCatalogScreen() {
         url: preset.url,
       });
 
+      setComposioPreset(null);
       router.dismissTo("/settings/mcp/connected");
     } catch (connectError) {
       if (isMcpOAuthCanceledError(connectError)) return;
@@ -166,7 +170,15 @@ export default function McpCatalogScreen() {
                     <PresetRow
                       busy={busyKey === preset.id}
                       connected={connected}
-                      onPress={() => connectPreset(preset).catch(console.error)}
+                      disabled={busyKey !== null}
+                      onPress={() => {
+                        setError(null);
+                        if (isComposioMcpUrl(preset.url)) {
+                          setComposioPreset(preset);
+                        } else {
+                          connectPreset(preset).catch(console.error);
+                        }
+                      }}
                       preset={preset}
                     />
                   </View>
@@ -207,6 +219,20 @@ export default function McpCatalogScreen() {
         </Text>
       ) : null}
 
+      <ComposioConnectDrawer
+        busy={busyKey !== null}
+        error={error}
+        onConnect={() => {
+          if (composioPreset) {
+            connectPreset(composioPreset).catch(console.error);
+          }
+        }}
+        onOpenChange={(open) => {
+          if (!open) setComposioPreset(null);
+        }}
+        open={composioPreset !== null}
+      />
+
       <Drawer onOpenChange={setSetupDrawerOpen} open={setupDrawerOpen}>
         <DrawerContent contentClassName="overflow-hidden" showCloseButton showHandle>
           <McpServerForm
@@ -227,11 +253,13 @@ export default function McpCatalogScreen() {
 function PresetRow({
   busy,
   connected,
+  disabled,
   onPress,
   preset,
 }: {
   busy: boolean;
   connected: boolean;
+  disabled: boolean;
   onPress: () => void;
   preset: McpServerPreset;
 }) {
@@ -253,7 +281,7 @@ function PresetRow({
         </Text>
       </View>
       <Button
-        disabled={connected}
+        disabled={connected || disabled}
         loading={busy}
         onPress={onPress}
         size="sm"

@@ -11,6 +11,8 @@ import { secureSecretStore } from "@/core/services/secrets";
 import { createRecord, summarizeValue } from "@/modules/tools/built-in/shared";
 import type { McpServerConfig, ToolExecutionRecord } from "@/core/types/app-state";
 import { publishLatestTermuxTask } from "@/modules/termux/latest-task";
+import { isComposioMcpUrl } from "@/modules/mcp/composio";
+import composioInstructions from "@/modules/prompts/text/mcp-composio.md";
 
 let cryptoInstalled = false;
 
@@ -592,6 +594,7 @@ export async function createMcpRuntimeTools(params: {
   const concurrencyLimit = 4;
 
   async function connectServer(server: McpServerConfig) {
+    const composio = isComposioMcpUrl(server.url);
     const controller = new AbortController();
     const timeout = setTimeout(
       () => controller.abort(),
@@ -645,7 +648,7 @@ export async function createMcpRuntimeTools(params: {
         }
 
         const prefixedName = `${prefix}_${slugifyToolPart(toolName)}`;
-        const displayName = `${server.label} / ${toolName}`;
+        const displayName = `${server.label}${composio ? " (via Composio)" : ""} / ${toolName}`;
         const execute = toolDefinition.execute;
         if (typeof execute !== "function") continue;
 
@@ -789,6 +792,10 @@ export async function createMcpRuntimeTools(params: {
             "\n",
           ),
         );
+      }
+
+      if (composio) {
+        instructions.push(composioInstructions);
       }
 
       if (isTermuxServer) {

@@ -16,14 +16,16 @@ pnpm android               # expo run:android
 pnpm test                  # full Vitest suite (CI)
 pnpm exec vitest run src/modules/chat/__tests__/tool-summary.test.ts  # single test
 pnpm lint                  # expo lint
+pnpm exec tsc --noEmit      # TypeScript check
 pnpm catalog:verify        # network: validates Hugging Face sizes/hashes (CI)
 pnpm bridges -- --lan --pair
 ./scripts/eas-build-local.sh dev|prod  # resource-capped local APK build
 ```
 
 - CI runs only `pnpm test` and `pnpm catalog:verify`; lint and typecheck are not CI gates.
-- `pnpm lint` currently exits 0 with warnings. `pnpm exec tsc --noEmit` currently has a pre-existing error in `src/modules/on-device/catalog.ts`; don't treat unrelated typecheck failures as regressions.
+- `pnpm lint` currently exits 0 with existing warnings. `pnpm exec tsc --noEmit` passes; check for new type errors rather than assuming a known failure.
 - Vitest runs in a Node environment with the `@` alias. Keep testable logic pure and mock native/Expo modules explicitly; there is no React Native test renderer.
+- For shared-control initial-render tests, follow `src/components/ui/__tests__/controls.test.tsx`: React server rendering with native mocks. These tests do not run effects or validate native layout, keyboard behavior, screen readers, or animation performance.
 
 ## Code map
 
@@ -36,6 +38,14 @@ pnpm bridges -- --lan --pair
 - ACP harness profiles are duplicated between `src/modules/harnesses/acp-profile.ts` and `tools/acp-bridge/bridge.mjs`. A new harness also needs `tools/<id>-bridge/bridge.mjs` and an installer entry; `scripts/harness-manifest.test.mjs` enforces sync.
 - Video export is split between the JS pipeline in `src/modules/preview/` and the native encoder in `modules/html-video-export/`. Read `docs/remote-render.md` before changing render backends, cache keys, segmentation, or concat order.
 - UI styling uses NativeWind `className` with semantic tokens (`bg-card`, `text-foreground`, `border-border`, and `*-dark` variants) defined in `tailwind.config.js` / `src/constants/theme-tokens.js`; spacing tokens are `sp-*`.
+
+## UI/UX guardrails
+
+- Reuse shared controls in `src/components/ui/` and `src/components/shared/`. Give icon-only actions explicit accessibility labels, expose loading/disabled/selection state, and aim for touch targets of at least 44×44 logical pixels without overlapping adjacent controls.
+- Keep lists scrollable on small screens, with the keyboard open, and at large system font sizes. Use the installed FlashList for long lists; short content-sized cards must still be able to shrink and scroll.
+- Confirm irreversible user-facing deletions, show actionable failure feedback, and prevent conflicting mutations. Do not clear busy state or allow selection changes while bulk work is still running.
+- Prefer `startPolling` in `src/core/polling.ts` for simple polling. Scope screen polling to navigation focus and app foreground, and call its disposer on cleanup; it ignores late results but does not abort an in-flight native request.
+- Measure the target interaction before and after performance changes. Do not claim FPS/render improvements from source inspection or mocked tests alone; explicitly report when device validation is unavailable. Keep detailed findings and the device checklist in `docs/ui-ux-audit.md`.
 
 ## Content, OTA, and release behavior
 

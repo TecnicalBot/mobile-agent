@@ -117,7 +117,8 @@ export async function synthesizeNarrationParts(
   if (!module) {
     fail(
       "On-device narration needs an Android build with the local TTS module. " +
-        "Use the network TTS endpoint documented in the html-video skill instead.",
+        "Ask for a recording, or obtain explicit user consent before sending " +
+        "narration text to the network TTS endpoint documented in the html-video skill.",
     );
   }
   const chunks = chunkNarrationText(text);

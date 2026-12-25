@@ -2,6 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { VIDEO_EXPORT_SCRIPT } from "@/modules/preview/video-recorder";
 import { VIDEO_AUDIO_ANALYSIS_SCRIPT } from "@/modules/preview/video-audio-analysis";
+import {
+  MAX_VIDEO_AUDIO_TRACKS,
+  VIDEO_AUDIO_TRACK_LIMIT_MESSAGE,
+} from "@/modules/preview/video-audio-limits";
 
 type Posted = { type: string; [key: string]: unknown };
 
@@ -167,6 +171,47 @@ afterEach(() => {
 });
 
 describe("VIDEO_EXPORT_SCRIPT native encoding", () => {
+  it("rejects excess sequential narration tracks before capturing frames", () => {
+    const tracks = Array.from({ length: MAX_VIDEO_AUDIO_TRACKS + 1 }, (_, i) => ({
+      file: `workspace://part-${i}`,
+      start: i,
+      duration: 1,
+    }));
+    const { messages, start } = installStubs({ duration: 10, audio: { tracks } });
+
+    expect(() => start()).not.toThrow();
+    expect(messages).toContainEqual(expect.objectContaining({
+      type: "mobileAgentVideoError",
+      message: expect.stringContaining(VIDEO_AUDIO_TRACK_LIMIT_MESSAGE),
+    }));
+    expect(messages.some((m) => m.type === "mobileAgentVideoFrame")).toBe(false);
+    expect(messages.some((m) => m.type === "mobileAgentVideoDone")).toBe(false);
+  });
+
+  it("keeps every track when the schedule is exactly at the limit", () => {
+    installStubs();
+    const tracks = Array.from({ length: MAX_VIDEO_AUDIO_TRACKS }, (_, i) => ({
+      file: `workspace://part-${i}`,
+      start: i,
+      duration: 1,
+    }));
+    const w = (globalThis as unknown as {
+      window: {
+        __mobileAgentAudioEngine: {
+          readAudioSchedule: (contract: object, duration: number) => {
+            cues: { src: string }[];
+          };
+        };
+      };
+    }).window;
+    const schedule = w.__mobileAgentAudioEngine.readAudioSchedule(
+      { audio: { tracks } }, 10,
+    );
+    expect(schedule.cues.map((cue) => cue.src)).toEqual(
+      tracks.map((track) => track.file),
+    );
+  });
+
   it("rejects accidental silent composites before capturing any frames", async () => {
     const { messages, start } = installStubs({ video: {} });
     delete (

@@ -113,9 +113,14 @@ export function buildScenePlayerScript(): string {
   // play/seek; visuals keep the stub audio above, determinism untouched.
   var engine = null;
   try { engine = window.__mobileAgentAudioEngine || null; } catch (_) { engine = null; }
-  var sp = engine && engine.readAudioSchedule ? engine.readAudioSchedule(v, duration) : null;
-  var live = { ctx: null, handle: null, entries: null, decoding: false, pendingT: null, busy: false };
+  var sp = null;
   var audioWarn = '';
+  try {
+    sp = engine && engine.readAudioSchedule ? engine.readAudioSchedule(v, duration) : null;
+  } catch (error) {
+    audioWarn = 'Invalid soundtrack: ' + String((error && error.message) || error);
+  }
+  var live = { ctx: null, handle: null, entries: null, decoding: false, pendingT: null, busy: false };
   // Soundtrack readiness, posted to the app so it can show a loading pill:
   // file cues must be fetched and decoded (decodeAudioData) before any sound
   // can play, which takes seconds on a big soundtrack. 'none' = no file cues.

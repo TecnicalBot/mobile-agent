@@ -1,6 +1,10 @@
 import { VIDEO_AUDIO_ANALYSIS_SCRIPT } from "@/modules/preview/video-audio-analysis";
 import { VIDEO_CLIP_TIMELINE_SCRIPT } from "@/modules/preview/video-clip-timeline";
 import { VIDEO_CHROMA_KEY_SCRIPT } from "@/modules/preview/video-chroma-key";
+import {
+  MAX_VIDEO_AUDIO_TRACKS,
+  VIDEO_AUDIO_TRACK_LIMIT_MESSAGE,
+} from "@/modules/preview/video-audio-limits";
 
 /**
  * Recorder injected into the HTML preview document.
@@ -287,10 +291,13 @@ export const VIDEO_EXPORT_SCRIPT = `(function () {
     if (!audio || typeof audio !== 'object') return null;
     var tracks = audio.tracks;
     if (!Array.isArray(tracks) || tracks.length === 0) return null;
+    if (tracks.length > ${MAX_VIDEO_AUDIO_TRACKS}) {
+      throw new Error(${JSON.stringify(VIDEO_AUDIO_TRACK_LIMIT_MESSAGE)});
+    }
     var master = audio.master == null ? 1 : clamp(Number(audio.master), 0, 1);
     if (isNaN(master)) master = 1;
     var cues = [];
-    for (var i = 0; i < tracks.length && cues.length < 8; i += 1) {
+    for (var i = 0; i < tracks.length; i += 1) {
       var cue = normalizeAudioCue(tracks[i], duration);
       if (cue) cues.push(cue);
     }
@@ -1481,7 +1488,13 @@ export const VIDEO_EXPORT_SCRIPT = `(function () {
     cancelled = false;
     try { window.MOBILE_AGENT_VIDEO_RECORDING = true; } catch (_) {}
 
-    var schedule = readAudioSchedule(contract, duration);
+    var schedule = null;
+    try {
+      schedule = readAudioSchedule(contract, duration);
+    } catch (error) {
+      fail('The soundtrack is invalid: ' + String((error && error.message) || error));
+      return;
+    }
     if (!schedule && contract.audio !== false && document.querySelectorAll('video').length > 0) {
       fail('This scene contains video clips but no audio schedule. Preserve the main video soundtrack with audio: { tracks: [{ file: "workspace://<main-video-id>", start: 0, offset: 0, volume: 1 }] }, or set audio: false for an intentionally silent export. Muted video elements do not export their sound.');
       return;

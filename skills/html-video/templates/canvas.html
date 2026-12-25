@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Canvas video starter</title>
+  <style>
+    html, body { margin: 0; background: #101820; }
+    canvas { display: block; max-width: 100%; }
+  </style>
+</head>
+<body>
+  <canvas id="scene" width="1280" height="720"></canvas>
+  <script>
+    function drawFrame(t, canvas, ctx, color, label) {
+      var w = canvas.width, h = canvas.height;
+      ctx.fillStyle = "#101820";
+      ctx.fillRect(0, 0, w, h);
+      ctx.beginPath();
+      ctx.arc(w / 2 + Math.cos(t * 1.2) * w * 0.2,
+        h / 2 + Math.sin(t * 1.2) * h * 0.15, h * 0.09, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.fillStyle = "#FFFFFF";
+      ctx.font = "bold 48px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.fillText(label, w / 2, 56);
+    }
+    window.MOBILE_AGENT_VIDEO = {
+      duration: 10, fps: 30, width: 1280, height: 720,
+      canvasId: "scene",
+      audio: false,
+      render: function (t, canvas, ctx) {
+        drawFrame(t, canvas, ctx, "#FFFFFF", "Canvas scene");
+      },
+      shots: [
+        { id: "intro", start: 0, end: 5,
+          render: function (t, canvas, ctx) {
+            drawFrame(t, canvas, ctx, "#65D6AD", "An original animation");
+          } },
+        { id: "detail", start: 5, end: 10,
+          render: function (t, canvas, ctx) {
+            drawFrame(t, canvas, ctx, "#F2C078", "Driven by timeline time");
+          } }
+      ]
+    };
+  </script>
+</body>
+</html>

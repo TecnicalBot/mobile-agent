@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { VIDEO_EXPORT_SCRIPT } from "@/modules/preview/video-recorder";
+import {
+  MAX_VIDEO_AUDIO_TRACKS,
+  VIDEO_AUDIO_TRACK_LIMIT_MESSAGE,
+} from "@/modules/preview/video-audio-limits";
 
 const { VIDEO_MIX_SCRIPT } = await import("@/modules/preview/video-mix-script");
 
@@ -235,6 +239,30 @@ function longFileScene(duration: number) {
 }
 
 describe("VIDEO_MIX_SCRIPT", () => {
+  it("reports the track limit instead of checking a silently truncated mix", () => {
+    const api = installMixStubs({
+      contract: {
+        duration: 10,
+        audio: {
+          tracks: Array.from({ length: MAX_VIDEO_AUDIO_TRACKS + 1 }, (_, i) => ({
+            file: `workspace://part-${i}`, start: i, duration: 1,
+          })),
+        },
+      },
+    });
+    try {
+      api.start(10);
+      expect(api.messages).toContainEqual(expect.objectContaining({
+        type: "mobileAgentMixError",
+        message: expect.stringContaining(VIDEO_AUDIO_TRACK_LIMIT_MESSAGE),
+      }));
+      expect(api.decodeCalls()).toBe(0);
+      expect(doneResult(api.messages)).toBeUndefined();
+    } finally {
+      api.restoreFetch();
+    }
+  });
+
   it("posts exact stats for a known render with decoded files", async () => {
     const api = installMixStubs({ contract: TONE_AND_FILE });
     try {

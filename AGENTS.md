@@ -27,6 +27,25 @@ pnpm bridges -- --lan --pair
 - Vitest runs in a Node environment with the `@` alias. Keep testable logic pure and mock native/Expo modules explicitly; there is no React Native test renderer.
 - For shared-control initial-render tests, follow `src/components/ui/__tests__/controls.test.tsx`: React server rendering with native mocks. These tests do not run effects or validate native layout, keyboard behavior, screen readers, or animation performance.
 
+## Commit conventions
+
+- Use a one-line imperative subject under 72 characters: `type(scope): summary`. Scope is optional; types are `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, and `chore`.
+- After a blank line, start the body with a simple, plain-language explanation of what changed and why, at most two lines. Avoid jargon and file-by-file narration.
+- Follow with a blank line and detail bullets, at most two lines per bullet. Include only relevant implementation details, behavior changes, or validation; do not claim checks that were not run. Wrap body text around 72 characters so the line limits stay meaningful.
+- Keep each commit focused and stage only related changes. Commit or push only when explicitly requested.
+
+Example:
+
+```text
+fix(ui): prevent conflicting library actions
+
+Keep file selection locked until a bulk action finishes.
+This prevents downloads or deletions from overlapping.
+
+- Disable selection and filter changes during bulk work.
+- Let Android Back exit selection only when no bulk action is running.
+```
+
 ## Code map
 
 - `index.js` must keep the scheduler headless registration before `expo-router/entry`; it lets native alarms run the scheduler in a killed app process.

@@ -15,6 +15,7 @@ import { useWorkspaceVideoThumbnail } from "@/hooks/use-workspace-video-thumbnai
 const FALLBACK_BLURHASH = "LEHV6nWB2yk8pyo0adR*.7kCMdnj";
 
 type GalleryProps = {
+  disabled?: boolean;
   files: LibraryFile[];
   onOpen: (file: LibraryFile) => void;
   onToggleSelection: (file: LibraryFile) => void;
@@ -30,7 +31,7 @@ export function LibraryImageGrid(props: GalleryProps) {
       masonry
       numColumns={2}
       drawDistance={300}
-      extraData={{ selectionMode: props.selectionMode, selectedIds: props.selectedIds }}
+      extraData={{ disabled: props.disabled, selectionMode: props.selectionMode, selectedIds: props.selectedIds }}
       keyExtractor={(file) => file.id}
       contentContainerStyle={{ paddingBottom: 16 }}
       renderItem={({ item, index }) => <ImageTile file={item} index={index} gallery={props} />}
@@ -146,8 +147,11 @@ function TileFrame({
         }
         accessibilityRole={gallery.selectionMode ? "checkbox" : "button"}
         accessibilityState={
-          gallery.selectionMode ? { checked: selected } : undefined
+          gallery.selectionMode
+            ? { checked: selected, disabled: gallery.disabled }
+            : { disabled: gallery.disabled }
         }
+        disabled={gallery.disabled}
         onLongPress={() => gallery.onLongPress(file)}
         onPress={() => {
           if (gallery.selectionMode) {

@@ -88,16 +88,18 @@ function isPrimitiveChild(value: ReactNode): value is PrimitiveChild {
 export const Button = forwardRef<ComponentRef<typeof Pressable>, ButtonProps>(
   (
     {
+      accessibilityState,
       children,
       className,
       disabled,
+      hitSlop,
       leftIcon,
       loading = false,
       rightIcon,
-      size,
+      size = "default",
       style,
       textClassName,
-      variant,
+      variant = "default",
       ...props
     },
     ref,
@@ -123,11 +125,17 @@ export const Button = forwardRef<ComponentRef<typeof Pressable>, ButtonProps>(
           className,
         )}
         disabled={isDisabled}
+        hitSlop={hitSlop ?? (size === "icon-xs" || size === "xs" ? 6 : undefined)}
         style={(state) => [
           typeof style === "function" ? style(state) : style,
           state.pressed && !isDisabled ? { opacity: 0.85 } : null,
         ]}
         {...props}
+        accessibilityState={{
+          ...accessibilityState,
+          disabled: Boolean(isDisabled),
+          busy: loading || accessibilityState?.busy,
+        }}
       >
         {loading ? (
           <ActivityIndicator color={indicatorColor} size="small" />

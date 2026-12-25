@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Alert, Platform, Pressable, Text, View } from "react-native";
+import { Alert, AppState, Platform, Pressable, Text, View } from "react-native";
 
 import { Container } from "@/components/shared/container";
 import { SearchBox } from "@/components/shared/search-box";
@@ -28,6 +28,7 @@ import { progressLabel } from "@/modules/updates/progress";
 import { Separator } from "@/components/ui/separator";
 import type { DatabaseMode, ModelRef } from "@/core/types/app-state";
 import { cn } from "@/core/utils";
+import { startPolling } from "@/core/polling";
 import { useAppState } from "@/hooks/use-app-state";
 import { useConfig } from "@/hooks/use-config";
 import { useTheme } from "@/hooks/use-theme";
@@ -129,17 +130,38 @@ export default function SettingsScreen() {
     }, []),
   );
 
-  useEffect(() => {
-    if (Platform.OS !== "android") return;
-    // Pause background polling while a drawer is open so the JS thread
-    // stays free for the open animation. Prevents intermittent stuck frames.
-    if (openDrawer !== null) return;
-    const poll = setInterval(async () => {
-      setAgentActive(await isBackgroundAgentHeld());
-      setBatteryOptimizationGranted(await isIgnoringBatteryOptimizations());
-    }, 2000);
-    return () => clearInterval(poll);
-  }, [openDrawer]);
+  useFocusEffect(
+    useCallback(() => {
+      if (Platform.OS !== "android") return;
+      // Only poll visible settings. Keep the background drawer live so returning
+      // from Android's permission screen immediately updates its checkbox.
+      if (openDrawer !== null && openDrawer !== "background") return;
+      let stopPolling: (() => void) | undefined;
+      const syncPolling = () => {
+        stopPolling?.();
+        stopPolling = undefined;
+        if (AppState.currentState !== "active") return;
+        stopPolling = startPolling({
+          intervalMs: 2000,
+          load: () =>
+            Promise.all([
+              isBackgroundAgentHeld(),
+              isIgnoringBatteryOptimizations(),
+            ]),
+          onValue: ([active, granted]) => {
+            setAgentActive(active);
+            setBatteryOptimizationGranted(granted);
+          },
+        });
+      };
+      syncPolling();
+      const subscription = AppState.addEventListener("change", syncPolling);
+      return () => {
+        subscription.remove();
+        stopPolling?.();
+      };
+    }, [openDrawer]),
+  );
 
   const providerCount = providers.length;
   const enabledToolCount = countEnabledBuiltInFileTools(toolSettings);
@@ -179,6 +201,7 @@ export default function SettingsScreen() {
     >
       <View className="flex-row items-center gap-sp-2">
         <Button
+          accessibilityLabel="Back to chat"
           leftIcon={<ChevronLeft color={theme.text} size={16} />}
           onPress={() => {
             router.dismissTo("/");
@@ -288,15 +311,19 @@ export default function SettingsScreen() {
         >
           <DrawerTrigger asChild>
             <SettingsLinkRow
+              disabled={Platform.OS !== "android"}
               label="Background agent"
+              showChevron={Platform.OS === "android"}
               value={
-                batteryOptimizationGranted === null
-                  ? "…"
-                  : batteryOptimizationGranted
-                    ? agentActive
-                      ? "Active"
-                      : "Ready"
-                    : "Permission needed"
+                Platform.OS !== "android"
+                  ? "Android only"
+                  : batteryOptimizationGranted === null
+                    ? "…"
+                    : batteryOptimizationGranted
+                      ? agentActive
+                        ? "Active"
+                        : "Ready"
+                      : "Permission needed"
               }
             />
           </DrawerTrigger>
@@ -1004,6 +1031,7 @@ function SettingsLinkRow({
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityState={{ disabled }}
       className={cn(
         "min-h-14 flex-row items-center gap-sp-3 px-sp-4 py-sp-3",
         disabled && "opacity-50",

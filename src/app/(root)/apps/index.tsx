@@ -1,10 +1,11 @@
+import { FlashList } from "@shopify/flash-list";
 import { useFocusEffect, useRouter } from "expo-router";
 import { ChevronLeft, Pin, PinOff, Trash2 } from "lucide-react-native";
 import {
-  Fragment,
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -13,7 +14,6 @@ import { ActivityIndicator, Alert, Pressable, Text, View } from "react-native";
 import { Container } from "@/components/shared/container";
 import { SearchBox } from "@/components/shared/search-box";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { getWorkspaceDirectory } from "@/core/services/workspace-file-service";
 import { useTheme } from "@/hooks/use-theme";
@@ -41,6 +41,7 @@ export default function AppsScreen() {
   const [query, setQuery] = useState("");
   const [pinningId, setPinningId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const actionInFlight = useRef(false);
 
   const refresh = useCallback(() => {
     try {
@@ -93,6 +94,8 @@ export default function AppsScreen() {
 
   const togglePin = useCallback(
     async (app: InstalledApp) => {
+      if (actionInFlight.current) return;
+      actionInFlight.current = true;
       setPinningId(app.id);
       try {
         if (app.pinned) {
@@ -125,7 +128,13 @@ export default function AppsScreen() {
 
         setAppPinned(app.id, true);
         refresh();
+      } catch (pinError) {
+        Alert.alert(
+          "Could not update home screen",
+          pinError instanceof Error ? pinError.message : "Please try again.",
+        );
       } finally {
+        actionInFlight.current = false;
         setPinningId(null);
       }
     },
@@ -143,20 +152,28 @@ export default function AppsScreen() {
             style: "destructive",
             text: "Uninstall",
             onPress: () => {
+              if (actionInFlight.current) return;
+              actionInFlight.current = true;
               setDeletingId(app.id);
               void (async () => {
+                let filesRemoved = false;
                 try {
                   deleteApp(app.id);
+                  filesRemoved = true;
                   await removeAppShortcut(app.id);
-                  refresh();
                 } catch (uninstallError) {
                   Alert.alert(
-                    "Could not uninstall",
-                    uninstallError instanceof Error
-                      ? uninstallError.message
-                      : "Unknown error",
+                    filesRemoved ? "Shortcut cleanup failed" : "Could not uninstall",
+                    filesRemoved
+                      ? "The app was uninstalled, but its home-screen shortcut could not be removed. You can remove the shortcut manually."
+                      : uninstallError instanceof Error
+                        ? uninstallError.message
+                        : "Please try again.",
                   );
                 } finally {
+                  // File deletion can succeed even if shortcut cleanup fails.
+                  refresh();
+                  actionInFlight.current = false;
                   setDeletingId(null);
                 }
               })();
@@ -172,6 +189,7 @@ export default function AppsScreen() {
     <Container contentClassName="gap-sp-4 py-sp-4" includeBottomTabInset={false}>
       <View className="flex-row items-center gap-sp-2">
         <Button
+          accessibilityLabel="Back"
           leftIcon={<ChevronLeft color={theme.text} size={16} />}
           onPress={() => {
             if (router.canGoBack()) {
@@ -227,12 +245,17 @@ export default function AppsScreen() {
           No apps match “{query.trim()}”.
         </Text>
       ) : (
-        <Card className="overflow-hidden">
-          {filteredApps.map((app, index) => (
-            <Fragment key={app.id}>
-              {index > 0 ? <Separator /> : null}
+        <View className="min-h-0 flex-1 overflow-hidden rounded-card border border-border bg-card dark:border-border-dark dark:bg-card-dark">
+          <FlashList
+            data={filteredApps}
+            extraData={{ pinningId, deletingId }}
+            keyExtractor={(app) => app.id}
+            keyboardShouldPersistTaps="handled"
+            ItemSeparatorComponent={Separator}
+            renderItem={({ item: app }) => (
               <AppRow
                 app={app}
+                actionsDisabled={pinningId !== null || deletingId !== null}
                 deleting={deletingId === app.id}
                 onOpen={() => {
                   void openApp(app);
@@ -243,15 +266,16 @@ export default function AppsScreen() {
                 onUninstall={() => uninstall(app)}
                 pinning={pinningId === app.id}
               />
-            </Fragment>
-          ))}
-        </Card>
+            )}
+          />
+        </View>
       )}
     </Container>
   );
 }
 
 function AppRow({
+  actionsDisabled,
   app,
   deleting,
   onOpen,
@@ -259,6 +283,7 @@ function AppRow({
   onUninstall,
   pinning,
 }: {
+  actionsDisabled: boolean;
   app: InstalledApp;
   deleting: boolean;
   onOpen: () => void;
@@ -307,6 +332,7 @@ function AppRow({
         </View>
       </Pressable>
       <RowAction
+        disabled={actionsDisabled}
         accessibilityLabel={
           app.pinned
             ? `Remove ${app.name} from the home screen`
@@ -323,6 +349,7 @@ function AppRow({
         onPress={onTogglePin}
       />
       <RowAction
+        disabled={actionsDisabled}
         accessibilityLabel={`Uninstall ${app.name}`}
         busy={deleting}
         icon={<Trash2 color={theme.destructive} size={18} />}
@@ -335,11 +362,13 @@ function AppRow({
 function RowAction({
   accessibilityLabel,
   busy,
+  disabled,
   icon,
   onPress,
 }: {
   accessibilityLabel: string;
   busy: boolean;
+  disabled: boolean;
   icon: ReactNode;
   onPress: () => void;
 }) {
@@ -349,11 +378,13 @@ function RowAction({
     <Pressable
       accessibilityLabel={accessibilityLabel}
       accessibilityRole="button"
-      disabled={busy}
+      accessibilityState={{ busy, disabled }}
+      className="h-8 w-8 items-center justify-center"
+      disabled={disabled}
       hitSlop={8}
       onPress={onPress}
       style={({ pressed }) => ({
-        opacity: busy ? 0.45 : pressed ? 0.7 : 1,
+        opacity: disabled ? 0.45 : pressed ? 0.7 : 1,
       })}
     >
       {busy ? (

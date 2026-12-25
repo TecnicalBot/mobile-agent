@@ -1,9 +1,11 @@
 import { Check, ChevronDown } from "lucide-react-native";
 import {
+  Children,
   cloneElement,
   createContext,
   forwardRef,
   isValidElement,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -98,7 +100,9 @@ function slotPressableChild(
     ...props,
     ...childProps,
     className: cn(props.className, childProps.className),
+    disabled: props.disabled || childProps.disabled,
     onPress: (event: GestureResponderEvent) => {
+      if (props.disabled || childProps.disabled) return;
       props.onPress?.(event);
       childProps.onPress?.(event);
     },
@@ -106,7 +110,7 @@ function slotPressableChild(
 }
 
 function getItemLabel(children: ReactNode, label?: string) {
-  if (label) {
+  if (label !== undefined) {
     return label;
   }
 
@@ -115,6 +119,26 @@ function getItemLabel(children: ReactNode, label?: string) {
   }
 
   return undefined;
+}
+
+// SelectContent is unmounted while closed, so item effects cannot supply the
+// initial label. Read declared items without mounting the modal or its contents.
+function findItemLabel(children: ReactNode, value: string): string | undefined {
+  let label: string | undefined;
+  Children.forEach(children, (child) => {
+    if (label !== undefined || !isValidElement(child)) return;
+    const props = child.props as {
+      children?: ReactNode;
+      label?: string;
+      value?: string;
+    };
+    if (child.type === SelectItem && props.value === value) {
+      label = getItemLabel(props.children, props.label);
+    } else {
+      label = findItemLabel(props.children, value);
+    }
+  });
+  return label;
 }
 
 export type SelectProps = {
@@ -157,21 +181,25 @@ export function Select({
     value,
   });
   const [labels, setLabels] = useState<Record<string, string>>({});
+  const registerItem = useCallback((itemValue: string, itemLabel?: string) => {
+    if (itemLabel === undefined) return;
+    setLabels((current) =>
+      current[itemValue] === itemLabel
+        ? current
+        : { ...current, [itemValue]: itemLabel },
+    );
+  }, []);
+  const selectedLabel =
+    selectedValue !== undefined
+      ? findItemLabel(children, selectedValue) ?? labels[selectedValue]
+      : undefined;
 
   const contextValue = useMemo(
     () => ({
       disabled,
       open: isOpen,
-      registerItem: (itemValue: string, itemLabel?: string) => {
-        if (!itemLabel) return;
-
-        setLabels((current) =>
-          current[itemValue] === itemLabel
-            ? current
-            : { ...current, [itemValue]: itemLabel },
-        );
-      },
-      selectedLabel: selectedValue ? labels[selectedValue] : undefined,
+      registerItem,
+      selectedLabel,
       setOpen: setIsOpen,
       setValue: (nextValue: string) => {
         setSelectedValue(nextValue);
@@ -179,7 +207,15 @@ export function Select({
       },
       value: selectedValue,
     }),
-    [disabled, isOpen, labels, selectedValue, setIsOpen, setSelectedValue],
+    [
+      disabled,
+      isOpen,
+      registerItem,
+      selectedLabel,
+      selectedValue,
+      setIsOpen,
+      setSelectedValue,
+    ],
   );
 
   return (
@@ -202,23 +238,33 @@ export type SelectTriggerProps = Omit<
 export const SelectTrigger = forwardRef<
   ComponentRef<typeof Pressable>,
   SelectTriggerProps
->(({ asChild = false, children, className, invalid = false, onPress, ...props }, ref) => {
-  const { disabled, open, setOpen } = useSelectContext("SelectTrigger");
+>(({
+  asChild = false,
+  children,
+  className,
+  disabled: triggerDisabled,
+  invalid = false,
+  onPress,
+  ...props
+}, ref) => {
+  const { disabled: selectDisabled, open, setOpen } = useSelectContext("SelectTrigger");
+  const disabled = selectDisabled || Boolean(triggerDisabled);
 
   const handlePress: ComponentPropsWithoutRef<typeof Pressable>["onPress"] = (
     event,
   ) => {
+    if (disabled) return;
     onPress?.(event);
 
-    if (!disabled) {
-      setOpen(!open);
-    }
+    setOpen(!open);
   };
 
   if (asChild) {
     return slotPressableChild(children, {
       ...props,
+      accessibilityState: { disabled, expanded: open },
       className,
+      disabled,
       onPress: handlePress,
     });
   }
@@ -277,9 +323,8 @@ export const SelectValue = forwardRef<ComponentRef<typeof Text>, SelectValueProp
     ref,
   ) => {
     const { selectedLabel, value } = useSelectContext("SelectValue");
-    const hasValue = Boolean(value);
-    const content =
-      children ?? (selectedLabel ? selectedLabel : placeholder);
+    const hasValue = value !== undefined;
+    const content = children ?? selectedLabel ?? value ?? placeholder;
 
     return (
       <Text

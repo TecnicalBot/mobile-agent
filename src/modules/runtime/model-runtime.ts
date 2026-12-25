@@ -5,6 +5,7 @@ import { createXai } from "@ai-sdk/xai";
 import { createOllama } from "ollama-ai-provider-v2";
 
 import { fetchOnDeviceModelCatalogCached } from "@/modules/on-device/catalog";
+import { prepareAnthropicReasoning } from "@/modules/providers/anthropic-reasoning";
 import {
   createOpenAIClient,
   getOpenAIProviderTools,
@@ -243,10 +244,11 @@ export const modelRuntime: ModelRuntime = {
         baseURL: params.provider.baseUrl ?? undefined,
       });
       const languageModel = provider.languageModel(params.model.modelId);
+      const anthropicParams = prepareAnthropicReasoning(params);
 
       return shouldUseStreamingAISDK()
-        ? generateViaAISDK(languageModel, params)
-        : generateViaAISDKNonStreaming(languageModel, params);
+        ? generateViaAISDK(languageModel, anthropicParams)
+        : generateViaAISDKNonStreaming(languageModel, anthropicParams);
     }
 
     if (params.provider.family === "google") {

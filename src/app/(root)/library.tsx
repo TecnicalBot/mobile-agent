@@ -23,6 +23,7 @@ import {
 import {
   ActivityIndicator,
   Alert,
+  BackHandler,
   Linking,
   Platform,
   Pressable,
@@ -180,6 +181,7 @@ export default function LibraryScreen() {
   }, [filteredFiles, selectionMode]);
 
   const enterSelection = (file?: LibraryFile) => {
+    if (bulkAction) return;
     setSelectionMode(true);
     if (!file) return;
 
@@ -192,16 +194,32 @@ export default function LibraryScreen() {
   };
 
   const exitSelection = () => {
+    if (bulkAction) return;
     setSelectionMode(false);
     setSelectedIds(new Set());
-    setBulkAction(null);
   };
 
+  useFocusEffect(
+    useCallback(() => {
+      if (!selectionMode) return;
+      const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+        if (!bulkAction) {
+          setSelectionMode(false);
+          setSelectedIds(new Set());
+        }
+        return true;
+      });
+      return () => subscription.remove();
+    }, [bulkAction, selectionMode]),
+  );
+
   const toggleFileSelection = (file: LibraryFile) => {
+    if (bulkAction) return;
     setSelectedIds((current) => toggleSelectedId(current, file.id));
   };
 
   const toggleSelectAll = () => {
+    if (bulkAction) return;
     const ids: string[] = [];
     for (const file of filteredFiles) ids.push(file.id);
     setSelectedIds((current) => selectAllSelectedIds(current, ids));
@@ -410,7 +428,8 @@ export default function LibraryScreen() {
               }
 
               setBulkAction(null);
-              exitSelection();
+              setSelectionMode(false);
+              setSelectedIds(new Set());
               await reload();
 
               if (failed > 0) {
@@ -433,6 +452,7 @@ export default function LibraryScreen() {
       downloading={downloadingFileId === file.id}
       deleting={deletingFileId === file.id}
       selected={selectedIds.has(file.id)}
+      selectionDisabled={bulkAction !== null}
       selectionMode={selectionMode}
       onOpen={() => {
         if (selectionMode) {
@@ -474,6 +494,7 @@ export default function LibraryScreen() {
         <View className="flex-row items-center gap-sp-2">
           <Button
             accessibilityLabel="Exit selection"
+            disabled={bulkAction !== null}
             leftIcon={<X color={theme.text} size={16} />}
             onPress={exitSelection}
             size="icon-xs"
@@ -482,13 +503,19 @@ export default function LibraryScreen() {
           <Text numberOfLines={1} className="min-w-0 flex-1 font-sans text-xl font-semibold text-foreground dark:text-foreground-dark">
             {selectedCount} {selectedCount === 1 ? "item" : "items"}
           </Text>
-          <Button onPress={toggleSelectAll} size="xs" variant="ghost">
+          <Button
+            disabled={bulkAction !== null}
+            onPress={toggleSelectAll}
+            size="xs"
+            variant="ghost"
+          >
             {allVisibleSelected ? "Clear" : "Select all"}
           </Button>
         </View>
       ) : (
         <View className="flex-row items-center gap-sp-2">
           <Button
+            accessibilityLabel="Back"
             leftIcon={<ChevronLeft color={theme.text} size={16} />}
             onPress={() => {
               if (router.canGoBack()) {
@@ -520,6 +547,7 @@ export default function LibraryScreen() {
 
       <SearchBox
         accessibilityLabel="Search library"
+        disabled={bulkAction !== null}
         onChangeText={setQuery}
         placeholder="Search files"
         value={query}
@@ -540,7 +568,8 @@ export default function LibraryScreen() {
               <Pressable
                 key={item.id}
                 accessibilityRole="button"
-                accessibilityState={{ selected: active }}
+                accessibilityState={{ selected: active, disabled: bulkAction !== null }}
+                disabled={bulkAction !== null}
                 className={cn(
                   "items-center rounded-ui border px-sp-2 py-sp-1",
                   active
@@ -579,6 +608,7 @@ export default function LibraryScreen() {
         category === "images" || category === "videos" ? (
           <View className="min-h-0 flex-1 -mx-1">
             <LibraryImageGrid
+              disabled={bulkAction !== null}
               files={filteredFiles}
               onOpen={(file) => {
                 void handleOpenFile(file);
@@ -596,14 +626,18 @@ export default function LibraryScreen() {
             />
           </View>
         ) : filteredFiles.length <= INLINE_FILE_LIST_LIMIT ? (
-          <View className="overflow-hidden rounded-card border border-border bg-card dark:border-border-dark dark:bg-card-dark">
+          <ScrollView
+            className="min-h-0 overflow-hidden rounded-card border border-border bg-card dark:border-border-dark dark:bg-card-dark"
+            style={{ flexGrow: 0, flexShrink: 1 }}
+            keyboardShouldPersistTaps="handled"
+          >
             {filteredFiles.map((file, index) => (
               <Fragment key={file.id}>
                 {index > 0 ? <Separator /> : null}
                 {renderLibraryFile(file)}
               </Fragment>
             ))}
-          </View>
+          </ScrollView>
         ) : (
         <View className="min-h-0 flex-1 overflow-hidden rounded-card border border-border bg-card dark:border-border-dark dark:bg-card-dark">
           <FlashList
@@ -618,6 +652,7 @@ export default function LibraryScreen() {
               deletingFileId,
               selectionMode,
               selectedIds,
+              bulkAction,
             }}
             ItemSeparatorComponent={Separator}
             renderItem={({ item: file }) => renderLibraryFile(file)}
@@ -688,6 +723,7 @@ function LibraryFileRow({
   opening,
   downloading,
   selected,
+  selectionDisabled,
   selectionMode,
 }: {
   deleting: boolean;
@@ -700,6 +736,7 @@ function LibraryFileRow({
   opening: boolean;
   downloading: boolean;
   selected: boolean;
+  selectionDisabled: boolean;
   selectionMode: boolean;
 }) {
   const theme = useTheme();
@@ -733,10 +770,12 @@ function LibraryFileRow({
         }
         accessibilityRole={selectionMode ? "checkbox" : "button"}
         accessibilityState={
-          selectionMode ? { checked: selected } : undefined
+          selectionMode
+            ? { checked: selected, disabled: selectionDisabled }
+            : { busy: opening, disabled: opening }
         }
         className="min-w-0 flex-1 flex-row items-center gap-sp-3"
-        disabled={opening && !selectionMode}
+        disabled={selectionDisabled || (opening && !selectionMode)}
         onLongPress={onLongPress}
         onPress={selectionMode ? onToggleSelection : onOpen}
         style={({ pressed }) => (pressed ? { opacity: 0.72 } : null)}
@@ -825,6 +864,8 @@ function RowAction({
     <Pressable
       accessibilityLabel={accessibilityLabel}
       accessibilityRole="button"
+      accessibilityState={{ busy, disabled: busy }}
+      className="h-8 w-8 items-center justify-center"
       disabled={busy}
       hitSlop={8}
       onPress={onPress}

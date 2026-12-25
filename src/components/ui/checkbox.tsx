@@ -30,7 +30,7 @@ function renderLabel(children: ReactNode, className?: string) {
 }
 
 export const Checkbox = forwardRef<ElementRef<typeof Pressable>, CheckboxProps>(
-  ({ checked, children, className, disabled = false, labelClassName, onCheckedChange, ...props }, ref) => {
+  ({ checked, children, className, disabled = false, hitSlop = 12, labelClassName, onCheckedChange, ...props }, ref) => {
     const theme = useTheme();
 
     return (
@@ -40,6 +40,7 @@ export const Checkbox = forwardRef<ElementRef<typeof Pressable>, CheckboxProps>(
         accessibilityState={{ checked, disabled }}
         className={cn('flex-row items-center gap-sp-2', disabled && 'opacity-50', className)}
         disabled={disabled}
+        hitSlop={hitSlop}
         onPress={() => onCheckedChange(!checked)}
         style={({ pressed }) => (pressed && !disabled ? { opacity: 0.85 } : null)}
         {...props}>

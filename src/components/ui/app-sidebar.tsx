@@ -48,7 +48,7 @@ import {
   Users,
 } from "lucide-react-native";
 import { useState, memo, useCallback, useEffect, useMemo } from "react";
-import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { ActivityIndicator, Alert, Pressable, Text, View } from "react-native";
 import Animated, {
   useAnimatedStyle,
   useDerivedValue,
@@ -193,8 +193,26 @@ export function AppSidebar() {
   );
 
   const handleDeleteConversation = useCallback(
-    (conversationId: string) => {
-      deleteConversation(conversationId).catch(console.error);
+    (conversation: Conversation) => {
+      Alert.alert(
+        "Delete chat?",
+        `“${conversation.title}” and its messages will be permanently deleted.`,
+        [
+          { text: "Cancel", style: "cancel" },
+          {
+            text: "Delete",
+            style: "destructive",
+            onPress: () => {
+              deleteConversation(conversation.id).catch((error) => {
+                Alert.alert(
+                  "Could not delete chat",
+                  error instanceof Error ? error.message : "Please try again.",
+                );
+              });
+            },
+          },
+        ],
+      );
     },
     [deleteConversation],
   );
@@ -614,7 +632,7 @@ const ConversationRow = memo(function ConversationRow({
 }: {
   active: boolean;
   conversation: Conversation;
-  onDelete: (id: string) => void;
+  onDelete: (conversation: Conversation) => void;
   onExport: (id: string) => void;
   onRename: (conversation: Conversation) => void;
   onSelect: (id: string) => void;
@@ -660,7 +678,7 @@ const ConversationRow = memo(function ConversationRow({
               ) : null}
               <ChatOptions
                 color={active ? theme.background : theme.textSecondary}
-                onDelete={() => onDelete(conversation.id)}
+                onDelete={() => onDelete(conversation)}
                 onExport={() => onExport(conversation.id)}
                 onRename={() => onRename(conversation)}
                 onTogglePin={() => onTogglePin(conversation.id, pinned)}

@@ -5,6 +5,7 @@ import type {
   ProviderFamily,
 } from "@/core/types/app-state";
 import { getOpenAiOAuthFlavor } from "@/modules/providers/openai";
+import { isAdaptiveAnthropicModel } from "@/modules/providers/anthropic-reasoning";
 
 export type ModelProfile = {
   capabilities: ModelCapabilities;
@@ -81,8 +82,11 @@ const FAMILY_DEFAULT_CAPABILITIES: Record<ProviderFamily, ModelCapabilities> = {
 };
 
 function modelIdLikelySupportsReasoning(modelId: string) {
-  return /(?:^|[\/.:-])(?:gpt-5|o[134](?:-|$)|claude-(?:3-7|4)|gemini-(?:2\.5|3)|deepseek-r1|qwq|reasoning|thinking)/i.test(
-    modelId,
+  return (
+    isAdaptiveAnthropicModel(modelId) ||
+    /(?:^|[\/.:-])(?:gpt-5|o[134](?:-|$)|claude-(?:3-7|4)|gemini-(?:2\.5|3)|deepseek-r1|qwq|reasoning|thinking)/i.test(
+      modelId,
+    )
   );
 }
 

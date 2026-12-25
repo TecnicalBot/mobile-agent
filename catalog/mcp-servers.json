@@ -413,6 +413,14 @@
       "url": "https://knowledge-mcp.global.api.aws",
       "transport": "http",
       "authMode": "none"
+    },
+    {
+      "id": "health-vietnam",
+      "label": "Health Vietnam",
+      "description": "Search evidence-based medical guides, WHO Asia-Pacific clinical calculators, and healthcare directories without signing in.",
+      "url": "https://healthvietnam.com/mcp",
+      "transport": "http",
+      "authMode": "none"
     }
   ]
 }

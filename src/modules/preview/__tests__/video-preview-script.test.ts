@@ -1,4 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  MAX_VIDEO_AUDIO_TRACKS,
+  VIDEO_AUDIO_TRACK_LIMIT_MESSAGE,
+} from "@/modules/preview/video-audio-limits";
 
 const {
   VIDEO_PREVIEW_SCRIPT,
@@ -147,6 +151,28 @@ function doneWarnings(messages: Posted[]): string[] {
 }
 
 describe("VIDEO_PREVIEW_SCRIPT", () => {
+  it.each([true, false])("rejects excess tracks even when analysis is %s", (analysis) => {
+    const fetch = vi.fn();
+    const api = installDom({
+      analysis,
+      fetch,
+      audio: {
+        tracks: Array.from({ length: MAX_VIDEO_AUDIO_TRACKS + 1 }, (_, i) => (
+          i === 0
+            ? { synth: { kind: "noise" }, start: 0, duration: 1 }
+            : { file: `workspace://part-${i}`, start: i, duration: 1 }
+        )),
+      },
+    });
+    api.start([0]);
+    expect(api.messages).toContainEqual({
+      type: "mobileAgentPreviewError",
+      message: VIDEO_AUDIO_TRACK_LIMIT_MESSAGE,
+    });
+    expect(api.renderCalls).toEqual([]);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("runs the shot that owns each storyboard timestamp", async () => {
     const first: number[] = [];
     const second: number[] = [];

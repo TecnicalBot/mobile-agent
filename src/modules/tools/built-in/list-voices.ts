@@ -18,7 +18,7 @@ export function createListVoicesTool({
 }: WorkspaceToolFactoryParams) {
   return tool({
     description:
-      "List the text-to-speech voices installed on this device for narration. Use this before textToSpeech when the user wants a specific language or voice — it shows every installed voice with its BCP-47 locale (e.g. 'en-US'), quality, and whether it needs network. Pass `language` (e.g. 'en', 'es') to filter to matching voices. When the needed language is missing entirely, install it in the system text-to-speech settings or use the network TTS endpoint documented in the html-video skill. Android only.",
+      "List the text-to-speech voices installed on this device for narration. Use this before textToSpeech when the user wants a specific language or voice — it shows every installed voice with its BCP-47 locale (e.g. 'en-US'), quality, and whether it needs network. Pass `language` (e.g. 'en', 'es') to filter to matching voices. When the needed language is missing entirely, explain how to install it in the system text-to-speech settings or ask for a recording. Obtain explicit user consent before sending narration text to the network TTS endpoint documented in the html-video skill; do not silently switch language. Android only.",
     inputSchema: z.object({
       language: z
         .string()

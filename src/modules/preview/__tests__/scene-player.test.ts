@@ -183,6 +183,21 @@ describe("scene player script", () => {
     expect(harness.render).not.toHaveBeenCalled();
     expect(harness.posts).toContainEqual(expect.objectContaining({ error: "seek failed" }));
   });
+  it("keeps visual controls available when soundtrack validation fails", () => {
+    const harness = makeHarness();
+    Object.assign(harness.sandbox.window as object, {
+      __mobileAgentAudioEngine: {
+        readAudioSchedule() { throw new Error("8-track limit exceeded"); },
+      },
+    });
+    const player = harness.run(buildScenePlayerScript());
+    player.seek(4);
+    expect(harness.render).toHaveBeenCalled();
+    expect(player.state().t).toBe(4);
+    expect(harness.posts).toContainEqual(expect.objectContaining({
+      audioError: "Invalid soundtrack: 8-track limit exceeded",
+    }));
+  });
   it("is safe to inject (no backticks or interpolation leftovers)", () => {
     const script = buildScenePlayerScript();
     expect(script).not.toContain("`");

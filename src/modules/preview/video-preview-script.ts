@@ -1,6 +1,10 @@
 import { VIDEO_AUDIO_ANALYSIS_SCRIPT } from "@/modules/preview/video-audio-analysis";
 import { VIDEO_CLIP_TIMELINE_SCRIPT } from "@/modules/preview/video-clip-timeline";
 import { VIDEO_CHROMA_KEY_SCRIPT } from "@/modules/preview/video-chroma-key";
+import {
+  MAX_VIDEO_AUDIO_TRACKS,
+  VIDEO_AUDIO_TRACK_LIMIT_MESSAGE,
+} from "@/modules/preview/video-audio-limits";
 
 /**
  * In-page scene preview runner for the `previewScene` tool.
@@ -99,7 +103,7 @@ export const VIDEO_PREVIEW_SCRIPT = `(function () {
     if (master > 1) master = 1;
     var cues = [];
     var skipped = 0;
-    for (var i = 0; i < tracks.length && cues.length < 8; i += 1) {
+    for (var i = 0; i < tracks.length; i += 1) {
       var raw = tracks[i];
       if (!raw || typeof raw !== 'object') continue;
       var src = typeof raw.file === 'string' ? raw.file : '';
@@ -377,6 +381,12 @@ export const VIDEO_PREVIEW_SCRIPT = `(function () {
     if (!contract || (typeof contract.render !== 'function' && !contractHasShots)) {
       running = false;
       post({ type: 'mobileAgentPreviewError', message: 'The HTML does not implement the window.MOBILE_AGENT_VIDEO contract.' });
+      return;
+    }
+    var tracks = contract.audio && contract.audio.tracks;
+    if (Array.isArray(tracks) && tracks.length > ${MAX_VIDEO_AUDIO_TRACKS}) {
+      running = false;
+      post({ type: 'mobileAgentPreviewError', message: ${JSON.stringify(VIDEO_AUDIO_TRACK_LIMIT_MESSAGE)} });
       return;
     }
     var canvas = findCanvas(contract);

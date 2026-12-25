@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>WebGL video starter</title>
+  <style>
+    html, body { margin: 0; background: #101820; }
+    canvas { display: block; max-width: 100%; }
+  </style>
+</head>
+<body>
+  <canvas id="scene" width="1280" height="720"></canvas>
+  <script>
+    var sceneCanvas = document.getElementById("scene");
+    var gl = sceneCanvas.getContext("webgl", { preserveDrawingBuffer: true });
+    if (!gl) throw new Error("WebGL is unavailable; use the 2D starter.");
+    function shader(type, source) {
+      var result = gl.createShader(type);
+      gl.shaderSource(result, source);
+      gl.compileShader(result);
+      if (!gl.getShaderParameter(result, gl.COMPILE_STATUS)) {
+        throw new Error("Shader compile failed: " + gl.getShaderInfoLog(result));
+      }
+      return result;
+    }
+    var program = gl.createProgram();
+    gl.attachShader(program, shader(gl.VERTEX_SHADER,
+      "attribute vec2 p; uniform float angle; uniform float aspect;" +
+      "void main(){float c=cos(angle),s=sin(angle);" +
+      "vec2 q=vec2(c*p.x-s*p.y,s*p.x+c*p.y);" +
+      "gl_Position=vec4(q.x/aspect,q.y,0.,1.);}"));
+    gl.attachShader(program, shader(gl.FRAGMENT_SHADER,
+      "precision mediump float; void main(){gl_FragColor=vec4(.4,.84,.68,1.);}"));
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      throw new Error("Shader link failed: " + gl.getProgramInfoLog(program));
+    }
+    var points = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, points);
+    gl.bufferData(gl.ARRAY_BUFFER,
+      new Float32Array([0, 0.6, -0.52, -0.3, 0.52, -0.3]), gl.STATIC_DRAW);
+    var position = gl.getAttribLocation(program, "p");
+    var angle = gl.getUniformLocation(program, "angle");
+    var aspect = gl.getUniformLocation(program, "aspect");
+    window.MOBILE_AGENT_VIDEO = {
+      duration: 10, fps: 30, width: 1280, height: 720,
+      canvasId: "scene", audio: false,
+      render: function (t, canvas) {
+        gl.viewport(0, 0, canvas.width, canvas.height);
+        gl.clearColor(0.063, 0.094, 0.125, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.useProgram(program);
+        gl.bindBuffer(gl.ARRAY_BUFFER, points);
+        gl.enableVertexAttribArray(position);
+        gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
+        gl.uniform1f(angle, t * 0.6);
+        gl.uniform1f(aspect, canvas.width / canvas.height);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
+    };
+  </script>
+</body>
+</html>
